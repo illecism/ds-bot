@@ -1,4 +1,4 @@
-/* DS Bot v4.1.1 (hotfix) — DragonScape Idle progression optimizer.
+/* DS Bot v4.1.2 (hotfix) — DragonScape Idle progression optimizer.
    Modes: Hybrid, Max XP, Gem Farming, Quest, Gold Farming, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.1.1-exp';
+  const VERSION = '4.1.2-exp';
   const KEY = 'dsb_v4_settings';
   const DEF = { on: true, mode: 'hybrid', gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -122,7 +122,9 @@
     if (/Search the Shop|Permanent upgrades/.test(t)) return 'shop';
     if (/Featured event/.test(t)) return 'events';
     if (btns(m).some(b => T(b) === 'Contact support') || (btns(m).some(b => T(b) === 'News') && btns(m).some(b => T(b) === 'Inbox'))) return 'news';
-    if (/Targets/.test(t) && /Dungeons/.test(t) && !skillHeader()) return 'combat';
+    // 4.1.2: combat = the Targets list (Fight buttons or area headers), or Targets on the combat wiki page.
+    // "Dungeons" only appears once dungeons unlock, so it is no longer required.
+    if (/Targets/.test(t) && (/skills\/combat/.test(wikiPath()) || btns(m).some(b => /^Fight$/i.test(T(b)) || /monsters · total level/.test(T(b))))) return 'combat';
     if (openSkill()) return 'skill';
     return 'other';
   }

@@ -1,5 +1,8 @@
 # DS Bot changelog
 
+## 4.1.2-exp (2026-12-11) — hotfix
+- Fixed: the Combat page wasn't recognised on saves where dungeons aren't unlocked yet, so the combat check was skipped (`nav-fail: could not open the combat page`). Combat is now recognised from its Targets list (Fight buttons or area headers) or the combat Wiki link. Found in the first iPhone export of 4.1.1; nothing else changed.
+
 ## 4.1.1-exp (2026-12-11) — hotfix (no new features)
 Fixes the iPhone regression in 4.1.0 (bot 100% idle, survey "NaN/?", Quest Mode bouncing back to Fishing).
 
