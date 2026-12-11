@@ -1,5 +1,9 @@
 # DS Bot changelog
 
+## 4.2.1-beta (2026-12-11)
+- Drag handle for compact and expanded panel, persistent placement and reset control.
+- Viewport and panel resizing clamp position; gameplay engine unchanged.
+
 ## 4.2.0-beta (2026-12-11)
 - Redesigned mobile panel with Home, Modes, Settings and Logs tabs.
 - Custom Hybrid priorities and task switches; dedicated Daily Quests; remove standalone gold/gem modes.

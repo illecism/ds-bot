@@ -1,4 +1,4 @@
-/* DS Bot v4.2.0 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.2.1 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,9 +6,9 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.2.0-beta';
+  const VERSION = '4.2.1-beta';
   const KEY = 'dsb_v42_beta_settings';
-  const DEF = { on: true, mode: 'hybrid', hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
+  const DEF = { on: true, mode: 'hybrid', panelPosition: null, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('dsb_v4_settings') || '{}')); } catch (e) {}
   function normalizeMode(s) {
@@ -1096,17 +1096,18 @@
 #dsb4 .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--line);padding:4px;background:var(--bg);flex:none}#dsb4 .tabs button{background:none;border:0;border-radius:8px;font-size:11px;padding:5px 1px;color:var(--muted)}#dsb4 .tabs button.on{background:#25312b;color:var(--accent)}#dsb4 .hide{display:none!important}#dsb4 .page{display:flex;flex-direction:column;gap:12px}#dsb4 .eyebrow{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:650}#dsb4 .heading{font-size:16px;font-weight:650;letter-spacing:-.3px}#dsb4 .muted{font-size:11px;color:var(--muted)}#dsb4 .card{padding:11px;background:var(--surface);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:5px}
 #dsb4 .row{display:flex;justify-content:space-between;align-items:center;gap:8px}#dsb4 .bar{height:5px;background:#364149;border-radius:10px;overflow:hidden;margin:3px 0}#dsb4 .bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s}#dsb4 .metrics{display:grid;grid-template-columns:1fr 1fr;gap:7px}#dsb4 .metric{padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}#dsb4 .metric b{display:block;font-size:19px;letter-spacing:-.6px;font-variant-numeric:tabular-nums}#dsb4 .metric span{font-size:10px;color:var(--muted)}#dsb4 .choices{display:grid;grid-template-columns:1fr 1fr;gap:6px}#dsb4 .choices button{text-align:left;font-weight:600}#dsb4 .choices button small{display:block;font-weight:400;color:var(--muted);font-size:10px}#dsb4 .choices button:first-child{grid-column:1/-1}#dsb4 button.on{background:#24362d;border-color:#6b9a75;color:#c8e7cd}#dsb4 .priority{display:flex;flex-direction:column;gap:6px}#dsb4 .priority button{text-align:left}#dsb4 .priority button small{display:block;color:var(--muted);font-size:11px}#dsb4 .switch{text-align:left;display:flex;align-items:center;justify-content:space-between;gap:9px;width:100%;background:transparent;border:0;border-radius:5px;padding:8px 0}#dsb4 .switch small{display:block;color:var(--muted);font-size:10px}#dsb4 .switch i{width:34px;height:20px;border-radius:12px;background:#3c4650;position:relative;flex:none}#dsb4 .switch i:after{content:'';width:14px;height:14px;position:absolute;top:3px;left:3px;border-radius:50%;background:#c4ccd3}#dsb4 .switch.on i{background:#77ac82}#dsb4 .switch.on i:after{left:17px;background:#102019}#dsb4 .switch.on{background:transparent;border:0;color:inherit}
 #dsb4 input{width:86px;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px;text-align:right;font-size:16px}#dsb4 .log{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:#b4c0ca}#dsb4 .primary{background:#b0d9b2;color:#14231a;border-color:#b0d9b2;font-weight:650}#dsb4 .section{border-top:1px solid var(--line);padding-top:9px}#dsb4.min{width:auto;right:0;border-radius:12px 0 0 12px}#dsb4.min .bd,#dsb4.min .tabs,#dsb4.min .brand{display:none}#dsb4.min .hd{border:0;padding:6px;gap:5px}#dsb4.min .hd button{min-width:44px}#dsb4 .subtle{color:var(--muted)}
+#dsb4 .grip{display:flex;align-items:center;justify-content:center;gap:4px;flex:none;width:30px;min-height:44px;touch-action:none;cursor:grab;color:var(--muted);-webkit-touch-callout:none}#dsb4 .grip svg{width:12px;height:20px;flex:none;pointer-events:none}#dsb4 .grip .dot{width:7px;height:7px;pointer-events:none}#dsb4.dragging .grip{cursor:grabbing}#dsb4.dragging{transition:none}#dsb4.min .hd{padding:4px;gap:4px}#dsb4.min .grip{width:28px}#dsb4.min .hd button{min-width:44px}
 `;
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><span class="dot"></span><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.0 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.1 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Training XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
 <div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
 <div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="muted">Seasonal events will be added after their controls are verified.</div></div>
-<div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
+<div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
 <div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
@@ -1116,6 +1117,50 @@
   const modeNames={hybrid:'Hybrid',maxxp:'Max XP',dailies:'Daily quests',quest:'Story quests',grind:'Manual grind'};
   const priorityNames={dailies:'Dailies',quest:'Story',xp:'XP'};
   let minimized=false, panelTab='home';
+  // Normalized coordinates keep the panel reachable after rotation, resizing or expansion.
+  function panelBounds(v,w,h) {
+    const inset=6;
+    const left=v.x+Math.min(inset,Math.max(0,v.w-w)/2), top=v.y+Math.min(inset,Math.max(0,v.h-h)/2);
+    return {left,top,spanX:Math.max(0,v.x+v.w-w-left-inset),spanY:Math.max(0,v.y+v.h-h-top-inset)};
+  }
+  function unit(n,fallback) {return Number.isFinite(n)?Math.max(0,Math.min(1,n)):fallback;}
+  function panelPoint(pos,b) {
+    return {x:b.left+unit(pos&&pos.x,1)*b.spanX,y:b.top+unit(pos&&pos.y,.5)*b.spanY};
+  }
+  function panelFraction(x,y,b,previous) {
+    return {x:b.spanX?unit((x-b.left)/b.spanX,1):unit(previous&&previous.x,1),y:b.spanY?unit((y-b.top)/b.spanY,.5):unit(previous&&previous.y,.5)};
+  }
+  const grip=P.querySelector('[data-drag]');
+  const vv=window.visualViewport;
+  let drag=null, positionFrame=0;
+  function viewport() {return vv?{x:vv.offsetLeft,y:vv.offsetTop,w:vv.width,h:vv.height}:{x:0,y:0,w:window.innerWidth,h:window.innerHeight};}
+  function boundsNow() {const q=P.getBoundingClientRect();return panelBounds(viewport(),q.width,q.height);}
+  function placePanel() {
+    const q=panelPoint(S.panelPosition,boundsNow());
+    P.style.right='auto';P.style.transform='none';P.style.left=q.x+'px';P.style.top=q.y+'px';
+  }
+  function queuePosition() {if(positionFrame)return;positionFrame=requestAnimationFrame(()=>{positionFrame=0;placePanel();});}
+  grip.addEventListener('pointerdown',e=>{
+    if(drag||!e.isPrimary||e.button!==0)return;
+    const q=P.getBoundingClientRect();
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:q.left,top:q.top};
+    grip.setPointerCapture(e.pointerId);P.classList.add('dragging');e.preventDefault();
+  });
+  grip.addEventListener('pointermove',e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    S.panelPosition=panelFraction(drag.left+e.clientX-drag.x,drag.top+e.clientY-drag.y,boundsNow(),S.panelPosition);
+    placePanel();e.preventDefault();
+  });
+  function endDrag(e) {
+    if(!drag||drag.id!==e.pointerId)return;
+    drag=null;P.classList.remove('dragging');save();queuePosition();
+  }
+  grip.addEventListener('pointerup',endDrag);grip.addEventListener('pointercancel',endDrag);grip.addEventListener('lostpointercapture',endDrag);
+  window.addEventListener('resize',queuePosition);
+  if(vv){vv.addEventListener('resize',queuePosition);vv.addEventListener('scroll',queuePosition);}
+  const positionObserver=typeof ResizeObserver==='function'?new ResizeObserver(queuePosition):null;
+  if(positionObserver)positionObserver.observe(P);
+  function stopPosition(){window.removeEventListener('resize',queuePosition);if(vv){vv.removeEventListener('resize',queuePosition);vv.removeEventListener('scroll',queuePosition);}if(positionObserver)positionObserver.disconnect();if(positionFrame)cancelAnimationFrame(positionFrame);}
   function setTab(t) { if(!['home','modes','settings','logs'].includes(t))return; panelTab=t; P.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('hide',e.dataset.page!==t)); P.querySelectorAll('.tabs [data-tab]').forEach(e=>{const on=e.dataset.tab===t;e.classList.toggle('on',on);e.setAttribute('aria-current',on?'page':'false');}); P.querySelector('.bd').scrollTop=0; }
   P.querySelectorAll('[data-i]').forEach(i=>{i.value=S[i.dataset.i];i.addEventListener('change',()=>{S[i.dataset.i]=Math.max(0,num(i.value));i.value=S[i.dataset.i];save();});});
   function update(){
@@ -1136,18 +1181,18 @@
     if(a==='pause'){S.on=!S.on;clearWork();st.idleSince=0;st.stuck.since=now();st.stuck.tries=0;diag('toggle',S.on?'started':'paused');}
     if(a==='skill'){const sk=openSkill();if(sk){S.grindSkill=sk;S.mode='grind';resetMode();log('Grinding '+sk);}else log('Open a skill page first');}
     if(a==='wake'){S.wake=!S.wake;setWake(S.wake);}if(['hybridDaily','hybridStory','spendCoins','spendGems','earnGems','respectAuto'].includes(a)){S[a]=!S[a];if(a==='hybridDaily'||a==='hybridStory')resetMode();if(['spendCoins','spendGems','earnGems'].includes(a))st.hkDone.shop=0;}
-    if(a==='g-')S.gatherSecs=Math.max(30,S.gatherSecs-30);if(a==='g+')S.gatherSecs=Math.min(600,S.gatherSecs+30);if(a==='export')showExport();if(a==='min')minimized=!minimized;save();update();
+    if(a==='g-')S.gatherSecs=Math.max(30,S.gatherSecs-30);if(a==='g+')S.gatherSecs=Math.min(600,S.gatherSecs+30);if(a==='export')showExport();if(a==='min')minimized=!minimized;if(a==='resetPosition'){S.panelPosition=null;}save();update();queuePosition();
   });
   setTab('home');
   const ui = setInterval(() => { try { update(); } catch (e) {} }, 1000);
   const timer = setInterval(tick, 1000);
   window.__dsb4 = {
     version: VERSION, S, st,
-    toggle() { minimized = !minimized; update(); },
-    stop() { clearInterval(timer); clearInterval(ui); document.removeEventListener('visibilitychange', onVis); P.remove(); style.remove(); setWake(false); delete window.__dsb4; },
+    toggle() { minimized = !minimized; update(); queuePosition(); },
+    stop() { stopPosition(); clearInterval(timer); clearInterval(ui); document.removeEventListener('visibilitychange', onVis); P.remove(); style.remove(); setWake(false); delete window.__dsb4; },
     exportText
   };
   if (S.wake) setWake(true);
   loadCache(); readSkillLevels();
-  sample(); update(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
+  sample(); update(); placePanel(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
 })();
