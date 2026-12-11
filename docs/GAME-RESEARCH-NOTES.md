@@ -16,3 +16,29 @@ Source: Claude report supplied by founder, game build 2.154.0, guest total level
 
 ## Boundaries
 Read-only observation and ordinary UI actions only, subject to game rules. No save changes, debug flags, payment manipulation, evasion or limit bypass. Third-party automation permission has not been established.
+
+## Second research review — Kimi (received 2026-12-11)
+
+Kimi's supplied report labels itself 2026-12-12 and reviews the older 4.1.3-exp baseline (c64b104). Date discrepancy not independently resolved. Its live bundle fetch failed: reconstructed markup and device-tested assertions are derived from existing bot code/docs, not fresh independent DOM observations. Use it as historical regression evidence, not as validation of 4.2.3 or the current game.
+
+### Useful additions
+- Preserve the regression matrix: mobile compact tiles, event badge lines, mobile idle wording, desktop/mobile daily headings, seasonal tab selection, dungeon heading absent before unlock, dynamic viewport sizing.
+- Record exact visible control evidence when a parser fails; prefer bounded, sanitized excerpts rather than full page HTML or full player state.
+- Elemental wiki chain slugs reported: elemental-air-circle, elemental-fire-circle, elemental-storm-circle. These are leads, not proven live selectors.
+- Cross-check helper lifecycle and avoid interrupting built-in single-daily, Weekly Quester, or Task Queue operations.
+- Test base versus effective action durations and reward attribution separately from the UI layer.
+
+### Evidence conflicts and decisions
+- Wiki URL is a useful secondary hint, not canonical inside Quests: Claude observed stale URLs there.
+- Weekly rollover should use validated weekId, not infer from countdown text.
+- Claimed milestone flags take precedence over style heuristics; unknown/conflicting states do not trigger claims.
+- Claude's observed Bake-Off recipe details and founder's actual Apprenticeship screenshots outrank reconstructed event descriptions.
+- No independent confirmation of permission for third-party automation; no conclusions about detection or safety of automated accounts.
+
+### Next QA gates
+1. Validate 4.2.3 board snapshot against actual claimed and unclaimed milestone states, with phone reload and new-week fixtures.
+2. Validate daily quest identity, progress, duration and input dependencies before switching planners.
+3. Capture bounded event UI evidence for available actions, disabled/claimed states and deadlines; no arbitrary actions or state writes.
+4. Recheck Firemaking parsing, skill cache freshness, and foreground/background accounting.
+
+No gameplay changes or version promotion in this documentation update.
