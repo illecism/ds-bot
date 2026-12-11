@@ -691,7 +691,9 @@
     const a = activity();
     if (!same(openSkill(), skill)) {
       if (a && same(a.skill, skill)) return false;                       // already training it
-      if (!isIdle() && !due('grindvisit:' + skill, 20000)) return false;
+      // while busy with something else, re-check every 20 s; once navigating, keep going without waiting
+      if (!isIdle() && !(st.grindNav === skill && now() - st.grindNavAt < 15000) && !due('grindvisit:' + skill, 20000)) return false;
+      st.grindNav = skill; st.grindNavAt = now();
       const n = st.grindMiss[skill] = (st.grindMiss[skill] || 0) + 1;
       if (n > 8) { st.grindMiss[skill] = 0; detectFail(skill, 'could not open the skill page to train it'); log(`Can't open ${skill} — skipping it for 5 min`); skipFor('skill:' + skill, 5 * 60000); return false; }
       goSkill(skill); return true;
