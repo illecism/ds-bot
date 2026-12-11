@@ -1,4 +1,4 @@
-/* DS Bot v4.5.5 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.6 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.5-beta';
+  const VERSION = '4.5.6-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: false, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -326,6 +326,11 @@
   function eventFocusAdvice(recommendations,seasonal,t) {
     const rec=recommendations.find(x=>x.kind==='events');
     if(rec)return {title:rec.title,detail:rec.why};
+    const ap=seasonal&&seasonal.pages&&seasonal.pages.apprenticeship;
+    if(ap&&t>=ap.at&&t-ap.at<=120000&&(!ap.clock||ap.clock.estimateAt>t)){
+      const objective=(ap.objectives||[]).find(o=>o.done!==null&&o.total!==null&&o.done<o.total);
+      if(objective)return {title:'Apprenticeship · '+objective.text,detail:objective.done+'/'+objective.total+' observed. Open the live quest and start its required activity manually. '+(ap.clock?'Check the deadline in game.':'Deadline not captured; check in game.')};
+    }
     const b=seasonal&&seasonal.bake, w=seasonal&&seasonal.pages&&seasonal.pages.bakeoff;
     const fresh=seasonal&&Number.isFinite(seasonal.at)&&t>=seasonal.at&&t-seasonal.at<=120000;
     if(fresh&&b&&b.referenceMatches&&b.qualified===false&&!(w&&w.clock&&w.clock.estimateAt<=t)){
@@ -341,56 +346,6 @@
   }
   function currentEventFocus(t=now()){
     return eventFocusAdvice(currentAdvisor(t,{...S,advisorFocus:'events',advisorEvents:true,advisorRewards:false,advisorUnlocks:false,advisorTraining:false}),st.seasonal,t);
-  }
-  // Read only the game's visible equipment indicators, not internal recommendation functions.
-  function equipmentEvidence(records,context,t,native) {
-    const clean=x=>String(x||'').replace(/\s+/g,' ').trim().slice(0,100);
-    const counts=[],items=[];let unmet=0;
-    for(const r of records.slice(0,60)){
-      const title=clean(r.title),text=clean(r.text);
-      if(r.header){
-        const a=title.match(/^(\d+) upgrades?(?:\(s\))? sitting in your bank$/i);
-        const b=text.match(/(?:^|\s)Equipment\s*▲\s*(\d+)$/i);
-        if(a||b){const n=Number((a||b)[1]);if(Number.isSafeInteger(n)&&n>=0&&n<=13)counts.push(n);}
-      }
-      const m=title.match(/^Upgrade owned:\s*(.{1,70})$/i);
-      if(r.slot&&m&&!items.includes(m[1]))items.push(m[1]);
-      if(r.slot&&/^Requirement not met$/i.test(title))unmet++;
-    }
-    const count=counts.length&&counts.every(n=>n===counts[0])?counts[0]:null;
-    return {at:t,context:clean(context)||null,count,items:items.slice(0,13),unmet,conflict:counts.length>0&&count===null,native:typeof native==='boolean'?native:null,status:counts.length>0&&count===null?'conflicting indicators':count>0||items.length?'upgrade observed':count===0?'zero reported':'not observed'};
-  }
-  function retainEquipment(history,e){
-    const next={...(history||{})};
-    if(e&&e.context&&['upgrade observed','zero reported','conflicting indicators'].includes(e.status)){
-      next[e.context]=e;
-    }
-    return next;
-  }
-  function observeEquipment(g,t){
-    if(document.visibilityState!=='visible')return;
-    const root=document.getElementById('root');if(!root)return;
-    const records=[];
-    const modalHead=Array.from(root.querySelectorAll('h1,h2,h3,h4,[role="heading"]')).filter(vis).map(T).filter(x=>/^[A-Za-z][A-Za-z' ]{0,30}\s*·\s*Equipment$/i.test(x));
-    const headers=Array.from(root.querySelectorAll('button')).filter(b=>vis(b)&&(b.title==='Equipment'||/^Equipment(?:\s*▲\s*\d+)?$/i.test(T(b)))).slice(0,8);
-    for(const b of headers){
-      records.push({header:true,title:'',text:T(b)});
-      for(const el of Array.from(b.querySelectorAll('[title]')).filter(vis).slice(0,12))records.push({header:true,title:el.title,text:T(el)});
-    }
-    // Exact title anchors from the reported paper-doll. No clicks or UI navigation.
-    for(const el of Array.from(root.querySelectorAll('[title^="Upgrade owned:"],[title="Requirement not met"]')).filter(vis).slice(0,24))records.push({slot:true,title:el.title,text:''});
-    const selected=Array.from(root.querySelectorAll('button.skill-tile-selected')).filter(vis);
-    const context=modalHead.length===1?modalHead[0].replace(/\s*·\s*Equipment$/i,''):selected.length===1?(selected[0].getAttribute('aria-label')||selected[0].title||'').split(/, Lv\.| · Lv\./)[0]:null;
-    const native=g&&g.meta&&g.meta.grants&&g.meta.grants.auto_equip_best===true?g.autoEquipBestEnabled===true:null;
-    const e=equipmentEvidence(records,context,t,native);
-    st.equipmentCurrent=e;
-    st.equipmentHistory=retainEquipment(st.equipmentHistory,e);
-    const retained=Object.values(st.equipmentHistory).filter(x=>x.status==='upgrade observed').sort((a,b)=>b.at-a.at);
-    st.equipment=e.status!=='not observed'?e:retained[0]||e;
-    if(e.status==='upgrade observed'&&!e.conflict){
-      const key=JSON.stringify([e.context,e.count,e.items]);
-      if(st.equipmentKey!==key){st.equipmentKey=key;diag('equipment-observed','Equipment upgrade indicator',{context:e.context,count:e.count,items:e.items});}
-    }
   }
   function observeCompatibility() {
     const m=mainEl(), t=m?(m.innerText||''):'';
@@ -413,7 +368,7 @@
     }
     const xpMarkers=m?Array.from(m.querySelectorAll('[data-testid="row-xp"],[data-testid="row-xp-base"],[data-testid="row-success-chance"]')).filter(vis).slice(0,12).map(e=>({id:e.getAttribute('data-testid'),text:T(e).slice(0,45)})):[];
     st.compatibility={at:now(),state,totalLevel:totalLvl(),activityBanner:activeBanner,bannerCandidates:bannerCandidates.map(x=>x.slice(0,220)),xpMarkers,carnival:carnivalSummary(g),build:g&&typeof g.contentVersion==='string'?g.contentVersion:null};
-    if(state!=='boot'){observeEquipment(g,now());readSeasonal(g,tabs,t,pg,now());st.knowledge=knowledgeSnapshot(g,st.levels,now());st.advisorBoard=advisorBoard(g,now());}
+    if(state!=='boot'){readSeasonal(g,tabs,t,pg,now());st.knowledge=knowledgeSnapshot(g,st.levels,now());st.advisorBoard=advisorBoard(g,now());}
     return st.compatibility;
   }
 
@@ -680,15 +635,27 @@
 
   // ---------- popups ----------
   const SAFE_CLOSE = /Keep your progress safe|^Unlocked at total level|New tab:|New skill unlocked|Quest Complete|Rare find|Level up|announcement|Sanctum opens/i;
+  function visibleReviewDialog(heading){
+    const root=document.getElementById('root');if(!root)return null;
+    for(const h of root.querySelectorAll('h1,h2,h3,h4,[role="heading"]')){
+      if(!vis(h)||T(h)!==heading)continue;
+      let p=h.parentElement;
+      for(let i=0;p&&p!==root&&i<6;i++,p=p.parentElement){
+        const t=T(p);
+        if(t.length<=2000&&btns(p).some(b=>/^(Cancel|Close|Confirm|Buy\b)/i.test(T(b))))return p;
+      }
+    }
+    return null;
+  }
   function handlePopups() {
     const collect = btn(/^Collect Gains$/); if (collect) { rewardPress(collect, 'Collect offline gains', 'offlineWindow'); st.objective = null; return true; }
 
-    const conf = overlay(/Confirm Purchase/);
-    if (conf) return handleConfirm(conf);
+    const conf = overlay(/Confirm Purchase/)||visibleReviewDialog('Confirm Purchase');
+    if (conf) {handleConfirm(conf);return true;}
     st.confSeen = 0;
 
     const req = overlay(/Requirement Missing/); if (req) return handleRequirement(req);
-    const bait = overlay(/Get Bait/); if (bait) return handleBait(bait);
+    const bait = overlay(/Get Bait/)||visibleReviewDialog('Get Bait'); if (bait) return handleBait(bait);
 
     const chain = overlay(/Start Quest Chain\?/);
     if (chain) { const b = btn(/^Start Quest$/, chain); if (b && allowsStory(S)) { press(b, 'Started quest chain'); return true; } }
@@ -711,7 +678,7 @@
     return false;
   }
   function handleConfirm(conf) {
-    if (st.baitReview&&/bait|feather|worm/i.test(T(conf))) {
+    if (/bait|feather|worm/i.test(T(conf))) {
       st.task='Confirm bait type, quantity and total in game';st.buyAt=0;return true;
     }
     if (now() - st.buyAt < 8000) {
@@ -736,9 +703,7 @@
       }
       return false;
     }
-    st.confSeen = st.confSeen || now();
-    if (st.buyAt || now() - st.confSeen > 20000) { const x = btn(/^Cancel$/, conf); if (x) press(x, 'Closed a stuck purchase screen'); st.buyAt = 0; st.confSeen = 0; return true; }
-    return false; // the player opened it: leave it alone for 20s
+    st.task='Purchase confirmation open · review in game';st.buyAt=0;return true;
   }
   // Responsible reporting: compare what a purchase said it costs with what left the balance.
   function auditPurchase(isGem, expected, before) {
@@ -840,7 +805,7 @@
     if(disabled||domStatus==='unavailable')return 'unavailable';
     return board.flags[i]===false?'claimable':'unknown';
   }
-  // A candidate review status never grants permission to click a newly discovered control.
+  // Read-only completion review remains independent of reward permission.
   function milestoneReview(board,threshold,pct) {
     const i=MILESTONES.findIndex(m=>m.threshold===threshold);
     if(i<0||!board)return 'unknown';
@@ -973,6 +938,17 @@
     if (/\b(?:unclaimed|not\s+claimed|claimable|ready\s+to\s+claim|claim\s+(?:reward|milestone|\d+%|\d+\s+gems))\b/.test(label) || e.goldRing) return 'claimable';
     return 'unknown';
   }
+  function explicitMilestoneStatus(board,pct,marker,evidence,domStatus,aria){
+    const i=MILESTONES.indexOf(marker);
+    if(i<0||!board||!board.countConsistent||!Array.isArray(board.flags))return 'unknown';
+    if(board.flags[i]===true)return 'claimed';
+    if(domStatus==='claimed')return 'conflict';
+    if(!board.completion||board.claimed!==board.completion.claimed||Math.abs(board.completion.pct-pct)>1)return 'review only';
+    if(board.completion.completed<marker.need||pct<marker.threshold)return 'locked';
+    if(evidence.disabled||domStatus==='unavailable')return 'unavailable';
+    if(board.flags[i]!==false||board.claimed<marker.need)return 'review only';
+    return aria==='Claim '+marker.gems+' Gems'&&evidence.text==='Claim! '+marker.gems&&domStatus==='claimable'?'claimable':'review only';
+  }
   function readMilestones(m,pct,board) {
     const out=[];
     for(const b of btns(m)) {
@@ -990,9 +966,9 @@
       const goldRing=classes.some(c=>/(?:border|ring)-(?:yellow|amber|gold)-\d+/.test(c));
       const evidence={text:T(b),labels,classes,shapes,greenBadge,hasSmallIcon,goldRing,disabled:b.disabled||b.getAttribute('aria-disabled')==='true'};
       const domStatus=milestoneStatus(evidence,pct,threshold);
-      // Keep existing claim eligibility conservative; broaden observation only.
+      // Recognize the exact observed claim label, with board and completion checks.
       const oldLabel=/^\d+ Gems$/i.test(b.getAttribute('aria-label')||'')||/^(20|40|60|80|100)%\s+\d+$/.test(T(b));
-      const status=oldLabel?boardMilestone(board,threshold,domStatus,evidence.disabled):board&&board.flags[MILESTONES.indexOf(identity.marker)]===true?'claimed':'review only';
+      const status=oldLabel?boardMilestone(board,threshold,domStatus,evidence.disabled):explicitMilestoneStatus(board,pct,identity.marker,evidence,domStatus,b.getAttribute('aria-label'));
       out.push({threshold,gems,status,review:milestoneReview(board,threshold,pct),identity:identity.source,source:board?'board':'unverified',domStatus,evidence,btn:b});
     }
     return out;
@@ -1012,7 +988,7 @@
         st.milestoneSeen[threshold]=status;
         diag('milestone-state',threshold+'%: '+status,{threshold,gems,status,evidence});
       }
-      if(d.board&&canTryMilestone(st.milestoneAttempts,threshold,100,status)){
+      if(S.earnGems&&d.board&&canTryMilestone(st.milestoneAttempts,threshold,d.pct,status)){
         if(rewardPress(b,'Claim '+threshold+'% milestone','milestoneWindow',gems))st.milestoneAttempts[threshold]=now();
         return true;
       }
@@ -1342,7 +1318,7 @@
     return true;
   }
   // drop in-progress work (not timers, not measurements)
-  function clearWork() { st.objectiveCheck=null; st.gstack = []; st.objective = null; st.train = null; st.cont = null; st.hk = null; st.surveyStart = 0; st.surveyIdx = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; st.reach = {}; st.grindMiss = {}; }
+  function clearWork() { st.storyBlocked=null;st.objectiveCheck=null; st.gstack = []; st.objective = null; st.train = null; st.cont = null; st.hk = null; st.surveyStart = 0; st.surveyIdx = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; st.reach = {}; st.grindMiss = {}; }
   // 4.1.1: a mode change clears everything that belonged to the old mode, including its explanation
   function resetMode() { clearWork(); st.why = null; st.task = ''; st.qinfo = null; st.dailiesDone = st.questsDone = 0; st.timers.questcheck = st.timers.dailiescheck = 0; st.idleSince = 0; st.choiceAt = 0; for (const k of ['mode','verified','daily','quest','grind']) delete st.skip['rescue:' + k]; }
 
@@ -1477,9 +1453,16 @@
     if(st.objectiveCheck&&now()-st.objectiveCheck.at>=20000){
       const check=st.objectiveCheck;st.objectiveCheck=null;
       const a=activity(),status=objectiveObservation(check,a,now());
+      if(status==='activity not verified'){st.storyBlocked={objective:check.text,at:now(),observed:a?.key||null};}
       diag(status==='activity matched'?'objective-check':'objective-fail',status,{objective:check.text,observed:a?.key||null,note:'Activity match alone does not verify quest credit; dependency gathering may be legitimate.'});
     }
     if (handlePopups()) return;
+    if(st.storyBlocked&&allowsStory(S)){
+      const q=st.storyBlocked,a=activity();
+      const tw=words(target(q.objective));
+      if(a&&tw.length&&tw.every(w=>words(a.item).includes(w))&&same(a.skill,skillOfVerb(q.objective))){st.storyBlocked=null;st.pendingResume=true;}
+      else {st.task='Story blocked · start '+q.objective+' in game';st.why={text:'Story activity not verified',alts:['Current: '+(a?.key||'idle')+'. Finish any requirement or bait prompt, then use the story Start button.'],at:now()};return;}
+    }
     const claimTop = btn(/^Quest done!/); if (claimTop && allowsStory(S)) { rewardPress(claimTop, 'Claim quest', 'storyWindow'); return; }
     const auto = S.respectAuto && automationActive();
     if (auto) { if (page() === 'dailies' && due('observeDaily', 10000)) readDailies(); st.idleSince = 0; st.task = auto === 'daily' ? "The game's helper is running this quest step (it gathers materials itself) — waiting" : auto === 'queue' ? 'Your Task Queue is running — bot only claims rewards' : 'Weekly Quester is running — bot only claims rewards'; return; }
@@ -1488,9 +1471,7 @@
     // bait
     if (/Missing bait/i.test(topText()) && now() - st.baitBought > 20000) st.needBait = st.needBait || now();
     if (st.needBait && now() - st.needBait < 30000 && S.spendCoins) {
-      const gb = btns().filter(b => b.title === 'Get More Bait');
-      if (!gb.length) { goSkill('Fishing'); return; }
-      st.baitAt = now(); press(gb[0], 'Getting bait'); return;
+      st.task='Missing bait · open the required fishing row and choose bait manually';st.needBait=0;return;
     }
     st.needBait = 0;
 
@@ -1519,6 +1500,8 @@
     }
     if (st.idleSince) { diag('idle-end', `hero busy again after ${Math.round((now() - st.idleSince) / 1000)} s`); st.idleSince = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; }
 
+    // Story focus gives the current quest precedence over background maintenance.
+    if(st.cont==='quest'||S.mode==='quest'||(S.mode==='hybrid'&&S.hybridFocus==='story'&&S.hybridStory&&!recent(st.questsDone))){modeAct(false);return;}
     // 2. hero busy: housekeeping (one page at a time), then the mode's periodic checks
     if (housekeeping()) return;
     modeAct(false);
@@ -1544,7 +1527,7 @@
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, gemSources:s.gemSources||null, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
-      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, equipment:st.equipment||null, equipmentCurrent:st.equipmentCurrent||null,equipmentHistory:st.equipmentHistory||{}, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
+      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
       events: st.events, surveyFreshness:{note:'Survey rows are snapshots, not current inventory. Live stock is separate and unknown stays null.',source:st.surveyResult||null,skills:Object.fromEntries(Object.entries(st.survey).map(([k,v])=>[k,{stale:!!v.stale,level:v.level??null,observedLevel:st.levels[k]??null}])),liveStock:Object.fromEntries([...new Set(Object.values(st.survey).flatMap(v=>v.rows.filter(r=>r.count!==null).map(r=>r.name)))].map(name=>[name,invCount(name)]))}, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
@@ -1587,13 +1570,13 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.5 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.6 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
-<div class="card"><div class="row"><div class="eyebrow">Equipment review</div><button data-a="observe">Refresh</button></div><div data-f="gearStatus"></div><div class="muted" data-f="gearContext"></div><div class="log" data-f="gearItems"></div><div class="muted">Last observed upgrades are retained by context for this session. Recheck the game Equipment screen before equipping manually.</div></div><div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
+<div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
 <div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="events">Limited-time events<small>Manual event checklist · no automatic starts</small></button><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Recommendation filters</div><button data-a="observe">Refresh</button></div><div class="muted">These filters only sort suggestions; Primary focus controls the current mode.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
-<div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Manual event checklist. Open each event in the game, verify its requirements, and refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
+<div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Manual event checklist. Open each event in the game, verify its requirements, and refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News, shop and available weekly chests')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
 <div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gems in reward windows</span><b data-f="rewardGems"></b></div><div class="row"><span>Other observed gems</span><b data-f="otherGems"></b></div><div class="row"><span>Unobserved gems</span><b data-f="gapGems"></b></div><div class="muted">Other gains may include manual promo codes; source not proven.</div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
@@ -1656,10 +1639,6 @@
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
     set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text+(eventFocusActive(S)&&st.why.alts?.length?' · '+st.why.alts[0]:''):'No decision recorded');
     const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
-    const gear=st.equipment,gearFresh=gear&&now()-gear.at>=0;
-    set('gearStatus',!gearFresh?'No recent equipment observation':gear.conflict?'Conflicting indicators — review in game':gear.count>0?gear.count+' upgrade slot'+(gear.count===1?'':'s')+' reported':gear.items.length?'Upgrade available':gear.count===0?'Zero upgrades reported':'No upgrade indicator observed');
-    set('gearContext',gearFresh?[gear.context||'Context not confirmed',Math.max(0,Math.round((now()-gear.at)/1000))+'s ago',st.equipmentCurrent?.status==='not observed'?'Last seen · recheck in game':'',gear.native===true?'Native Auto-Equip enabled':''].filter(Boolean).join(' · '):'');
-    set('gearItems',gearFresh?[...gear.items.map(x=>'Review '+x),...(gear.unmet?['Requirement warning observed']:[])].join('\n'):'');
     const gs=stat.gemSources||{};set('rewardGems',short(gs.rewardWindow||0));set('otherGems',short(gs.otherObserved||0));set('gapGems',short(gs.unobserved||0));
     const tm=st.sessionClock?.totals||{},fmtTime=v=>((v||0)/60000).toFixed(1)+' min';set('foregroundTime',fmtTime(tm.foreground));set('pausedTime',fmtTime(tm.paused));set('gapTime',fmtTime(tm.suspendedOrUnobserved));
     const o=st.objective,q=st.qinfo,showO=o&&o.text&&o.src!=='xp',showQ=q&&q.obj&&allowsStory(S);F('qsec').classList.toggle('hide',!(showO||showQ));if(showO||showQ){const v=showO?o:{text:q.obj,done:q.done,need:q.need,src:'quest'};set('qtitle',v.src==='daily'?'Daily quest':(q&&q.title)||'Story quest');set('qobj',v.text+' · '+(v.done||0)+' / '+(v.need||'?'));F('qbar').style.width=pct(v.done,v.need);}
