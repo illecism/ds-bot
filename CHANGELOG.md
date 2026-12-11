@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.1.4-beta (2026-12-11)
+- Conservative clean activity XP accounting and reward-window audit; isolate old measurement cache.
+- Improve daily ETA target lookup, refresh stale skill surveys after levels change, report unreadable XP labels, and export fresh daily progress when visible.
+- 13 pure accounting tests; actual phone QA pending. See docs/BETA-4.1.4.md.
+
 ## 4.1.3-exp (2026-12-11)
 - Dailies now work through past days: Today's dailies first, then each unfinished past day (oldest first, e.g. Day 1 → Day 4), one day at a time until it is finished. Applies to Hybrid and Gem Farming. The "Why" line names the day being worked.
 

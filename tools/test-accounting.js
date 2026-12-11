@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict'), fs = require('node:fs');
+const s = fs.readFileSync('src/dsbot-v4.js', 'utf8');
+const snippet = s.slice(s.indexOf('  function classifyXP('), s.indexOf('  function rewardPress('));
+const {classifyXP,rewardResult} = new Function(snippet + ';return {classifyXP,rewardResult}')();
+const base = {delta:15,dt:1000,previous:'MINING: COPPER ORE',current:'MINING: COPPER ORE',hidden:false,reward:null,crossSkill:false};
+for (const [patch,expected] of [[{},'training'],[{delta:49680,reward:'dailyWindow'},'dailyWindow'],[{reward:'offlineWindow'},'offlineWindow'],[{hidden:true},'unattributed'],[{dt:9000},'unattributed'],[{crossSkill:true},'unattributed'],[{current:'COMBAT: SKELETON'},'unattributed'],[{delta:null},'unattributed'],[{delta:-1},'unattributed'],[{current:null},'unattributed']]) assert.equal(classifyXP({...base,...patch}),expected);
+assert.equal(rewardResult(10,10),'matched balance delta');
+assert.equal(rewardResult(10,0),'mismatch or unconfirmed');
+assert.equal(rewardResult(null,500),'unknown expectation');
+console.log('13 accounting cases passed');
