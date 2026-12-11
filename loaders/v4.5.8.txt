@@ -1,0 +1,1 @@
+javascript:(function()%7Bvar%20s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/illecism/ds-bot@3519de60fe92a3dedae61e5d6bc78a9bf1a4a715/dist/v4.5.8/dsbot.min.js';s.onerror=function()%7Balert('DS%20Bot%20v4.5.8%20Beta%20could%20not%20load.%20Check%20your%20connection.')%7D;document.head.appendChild(s)%7D)()
