@@ -6,7 +6,8 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
-| 4.1.1 | Hotfix beta, in testing | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |
+| 4.1.2 | Hotfix beta, recommended | [`loaders/v4.1.2.txt`](loaders/v4.1.2.txt) |
+| 4.1.1 | Previous hotfix | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |
 | 4.1.0 | Superseded (idle on phones with Smaller icons) | [`loaders/v4.1.0.txt`](loaders/v4.1.0.txt) |
 | 4.0.1 | Previous beta | [`loaders/v4.0.1.txt`](loaders/v4.0.1.txt) |
 | 4.0.0 | First V4 beta (rollback) | [`loaders/v4.0.0.txt`](loaders/v4.0.0.txt) |
@@ -19,7 +20,7 @@ If a loader can't reach jsDelivr, every version also has a self-contained bookma
 ## Install on iPhone
 
 1. Open the loader file for the version you want and copy its whole contents.
-2. In Safari, bookmark any page and name it after the version, for example `DS Bot 4.1.1`.
+2. In Safari, bookmark any page and name it after the version, for example `DS Bot 4.1.2`.
 3. Edit that bookmark and replace its address with the copied text.
 4. Open dragonscapeidle.com, load your game, then tap the bookmark from the address bar or your bookmarks.
 
