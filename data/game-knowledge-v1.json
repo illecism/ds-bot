@@ -1,0 +1,294 @@
+{
+  "schemaVersion": 1,
+  "referenceBuild": "2.154.0",
+  "source": "Founder-supplied Claude and Muse reports, 2026-12-11; not independently reproduced",
+  "scope": "Reference only; no purchase or action authority",
+  "skills": [
+    {
+      "id": "fishing",
+      "name": "Fishing",
+      "chain": null,
+      "step": null
+    },
+    {
+      "id": "hitpoints",
+      "name": "Health",
+      "chain": null,
+      "step": null
+    },
+    {
+      "id": "cooking",
+      "name": "Cooking",
+      "chain": "The Beginning",
+      "step": "Shrimp Catching"
+    },
+    {
+      "id": "woodcutting",
+      "name": "Woodcutting",
+      "chain": "The Beginning",
+      "step": "Shrimp Cooking"
+    },
+    {
+      "id": "firemaking",
+      "name": "Firemaking",
+      "chain": "The Beginning",
+      "step": "Normal Logs Chop"
+    },
+    {
+      "id": "melee",
+      "name": "Melee",
+      "chain": "The Beginning",
+      "step": "Normal Logs Burn"
+    },
+    {
+      "id": "mining",
+      "name": "Mining",
+      "chain": "The Squire's Oath",
+      "step": "Swear the Oath"
+    },
+    {
+      "id": "smithing",
+      "name": "Smithing",
+      "chain": "The Squire's Oath",
+      "step": "Ore for the Forge"
+    },
+    {
+      "id": "crafting",
+      "name": "Crafting",
+      "chain": "The Ranger's Mark",
+      "step": "Hides for the Bowyer"
+    },
+    {
+      "id": "fletching",
+      "name": "Fletching",
+      "chain": "The Ranger's Mark",
+      "step": "Leather Work"
+    },
+    {
+      "id": "ranged",
+      "name": "Ranged",
+      "chain": "The Ranger's Mark",
+      "step": "Arrow Shafts"
+    },
+    {
+      "id": "runecrafting",
+      "name": "Spellcrafting",
+      "chain": "The Apprentice's Spark",
+      "step": "The Wizard's Summons"
+    },
+    {
+      "id": "magic",
+      "name": "Magic",
+      "chain": "The Apprentice's Spark",
+      "step": "Air and Mind"
+    },
+    {
+      "id": "thieving",
+      "name": "Thieving",
+      "chain": "Landfall",
+      "step": "Harbour Market"
+    },
+    {
+      "id": "exploring",
+      "name": "Exploring",
+      "chain": "The Cartographer's Summons",
+      "step": "Read the Land"
+    },
+    {
+      "id": "farming",
+      "name": "Farming",
+      "chain": "The Homestead",
+      "step": "Clear the Field"
+    },
+    {
+      "id": "prayer",
+      "name": "Prayer",
+      "chain": "The Gravekeeper's Summons",
+      "step": "The Gravekeeper's Gate"
+    },
+    {
+      "id": "brewing",
+      "name": "Brewing",
+      "chain": "The Apothecary",
+      "step": "Plant the Loot"
+    },
+    {
+      "id": "pets",
+      "name": "Pets",
+      "chain": "The Wildwarden's Gate",
+      "step": "A Gift With Teeth"
+    }
+  ],
+  "aliases": [
+    {
+      "id": "raw_sardine",
+      "display": "Raw Pilchard",
+      "note": "Both reports identify this mapping"
+    },
+    {
+      "id": "raw_shrimp",
+      "display": "Raw Shrimp"
+    },
+    {
+      "id": "runecrafting",
+      "display": "Spellcrafting"
+    },
+    {
+      "id": "hitpoints",
+      "display": "Health"
+    },
+    {
+      "id": "normal",
+      "display": "Normal Tree",
+      "output": "Normal Logs"
+    },
+    {
+      "id": "oak",
+      "display": "Oak Tree",
+      "output": "Oak Logs"
+    },
+    {
+      "id": "willow",
+      "display": "Willow Tree",
+      "output": "Willow Logs"
+    }
+  ],
+  "dependencies": [
+    {
+      "output": "Shrimp",
+      "skill": "Cooking",
+      "inputs": [
+        [
+          "Raw Shrimp",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "Pilchard",
+      "skill": "Cooking",
+      "inputs": [
+        [
+          "Raw Pilchard",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "Bronze Bar",
+      "skill": "Smithing",
+      "inputs": [
+        [
+          "Copper Ore",
+          1
+        ],
+        [
+          "Tin Ore",
+          1
+        ]
+      ],
+      "note": "Input quantities are provisional; verify live recipe"
+    },
+    {
+      "output": "Burn Logs",
+      "skill": "Firemaking",
+      "inputs": [
+        [
+          "Normal Logs",
+          1
+        ]
+      ]
+    },
+    {
+      "output": "Burn Oak Logs",
+      "skill": "Firemaking",
+      "inputs": [
+        [
+          "Oak Logs",
+          1
+        ]
+      ]
+    }
+  ],
+  "fishingTools": [
+    {
+      "activity": "Raw Shrimp",
+      "level": 1,
+      "tool": "Small Net"
+    },
+    {
+      "activity": "Raw Pilchard",
+      "level": 10,
+      "tool": "Basic Rod"
+    },
+    {
+      "activity": "Raw Herring",
+      "level": 20,
+      "tool": "Basic Rod"
+    },
+    {
+      "activity": "Raw Trout",
+      "level": 30,
+      "tool": "Oak Rod"
+    },
+    {
+      "activity": "Raw Pike",
+      "level": 35,
+      "tool": "Oak Rod"
+    },
+    {
+      "activity": "Raw Salmon",
+      "level": 40,
+      "tool": "Willow Rod"
+    }
+  ],
+  "finiteNodes": [
+    "Silver Ore",
+    "Gold Ore",
+    "Emberite Ore"
+  ],
+  "upgrades": [
+    {
+      "name": "All Quests Active",
+      "reportedTotalLevel": 300,
+      "benefit": "Parallel quest credit; hand-ins still manual",
+      "price": "verify in game"
+    },
+    {
+      "name": "Weekly Quester",
+      "reportedTotalLevel": 500,
+      "benefit": "Built-in weekly helper",
+      "price": "verify in game"
+    },
+    {
+      "name": "Keith's Steady Hands",
+      "reportedTotalLevel": 750,
+      "benefit": "Preserves inputs on failed attempts",
+      "price": "verify in game"
+    },
+    {
+      "name": "Task Queue",
+      "reportedTotalLevel": null,
+      "benefit": "Built-in queued tasks",
+      "price": "verify in game"
+    },
+    {
+      "name": "Ultimate Backup",
+      "reportedTotalLevel": null,
+      "benefit": "Built-in fallback gathering",
+      "price": "verify in game"
+    },
+    {
+      "name": "Offline Time",
+      "reportedTotalLevel": null,
+      "benefit": "Extends offline cap",
+      "price": "verify in game"
+    }
+  ],
+  "conflicts": [
+    "Shop prices differ between live observations and wiki; not stored as authoritative.",
+    "Rune Essence versus Magic Essence label not resolved.",
+    "Slayer is not included as a verified player skill.",
+    "Finite node behavior and ingredient quantities need live verification."
+  ]
+}
