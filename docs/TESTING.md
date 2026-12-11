@@ -1,3 +1,16 @@
+# 4.1.1 hotfix — iPhone test checklist
+Load the 4.1.1 loader (Safari bookmark). Leave the game's skill row on "Smaller icons" (your usual layout).
+
+1. **Quest Mode, level lock**: on the "Mine 20 Iron Ores" step, the panel should say "Training Mining to Lv. 15 (now Lv. N)". Within a few seconds the game should open Mining and start its Best now ore. It must not go back to Fishing.
+2. **Max XP**: from idle, something starts within about 10 s (bait may be bought first). "Surveying skills (n/N)" shows real numbers and finishes in under 30 s.
+3. **No NaN**: no "NaN", "undefined" or "?" counters anywhere in the panel.
+4. **Mode switching**: switch Quest → Gem → Gold → Grind → Max XP. The "Why" line clears on every switch, and the shop is not opened on each switch.
+5. **Idle recovery**: stop the hero yourself (game STOP). Within about 30 s the bot starts something again and the log says which fallback it used.
+6. **Panel**: header (DS Bot, ⏸, –) stays visible while you scroll; Settings fits; minimise with "–", stop the hero and check it restarts while minimised.
+7. **Export** after 10+ minutes: `failures` and `detection` tell us exactly what went wrong, if anything did.
+
+Rollback: the 4.1.0, 4.0.1, 4.0.0 and 3.0.0 loaders still load their own pinned code.
+
 # Testing DS Bot v4 (experimental)
 
 ## Install alongside V3

@@ -1,5 +1,34 @@
 # DS Bot changelog
 
+## 4.1.1-exp (2026-12-11) — hotfix (no new features)
+Fixes the iPhone regression in 4.1.0 (bot 100% idle, survey "NaN/?", Quest Mode bouncing back to Fishing).
+
+### Root causes
+- **Skill tiles on phones were never recognised.** With the game's "Smaller icons" skill row, a tile is labelled just "Mining" (the level is in its title, "Mining · Lv. 15"). 4.1.0 (and V3) only matched "Mining, Lv. 15". With no tiles found, the level list stayed empty and every "open Mining" fell back to the Skills tab, which reopens the last skill (Fishing). This one bug caused the NaN, the idle survey and the Quest Mode loop.
+- **"NaN/?"**: the survey label read its counter before the survey had ever set it.
+- **Shop/news/events/survey repeating**: changing mode, pressing Start/ON and stuck recovery all wiped every timer, so each switch re-ran every check.
+- **Stale "Why"**: mode changes did not clear the decision text, the training target or the story-quest box.
+- **Quest Mode on the Bake-Off tab**: the Quests tab can open on the seasonal event sub-tab; the bot pressed QUESTS again and again instead of the Quests sub-tab.
+- **Panel clipping**: the whole panel scrolled, so its header and controls went off screen.
+
+### Fixed
+- Skill tiles read in both layouts (large tiles and Smaller icons); levels come from the tiles; the open page is identified from the game's Wiki link (…/skills/mining) with the skill header as a second check.
+- All page navigation is bounded: 10 tries per minute, then that page is skipped for 5 minutes and a `nav-fail` entry records the page, Wiki link and visible tabs.
+- Skill survey: 25-second budget of active survey time, 3 tries per skill, each failure recorded with its reason, results cached for 6 hours (also across reloads). It runs while the hero is busy and never blocks progress.
+- Max XP with no rates (survey failed or not done yet): surveys once, then grinds the highest gathering skill instead of waiting.
+- Idle watchdog: when the hero is idle for 20 s the bot works through fallbacks: the mode itself, an activity measured earlier, a daily, the story quest, then grinding a gathering skill. Each fallback gets 25 s, and one that fails is skipped for 10 minutes, so recovery never repeats the same failing move.
+- Housekeeping (news, shop, events, survey, combat check) runs only while the hero is busy, one at a time, 45 s max. Shop: first visit, then every 30 minutes or when the saved-for item becomes affordable.
+- Mode change clears the old mode's work and explanation but keeps timers and measurements. Pause/start no longer wipes timers.
+- Stuck check applies only while busy with no progress for 3 minutes. It no longer pauses the bot after 4 tries.
+- Panel: header with pause (⏸/▶) and minimise stays fixed; only the body scrolls; opaque background; ends above the game's nav bar. No NaN/undefined can reach the panel.
+- Time tracking: idle and navigation time now count as their own activities, so the activity list adds up to the session.
+
+### Export additions
+`detection` (Wiki link, page, open skill, tiles, tabs), `failures` (nav-fail, detect-fail, watchdog, stuck, timeouts), `survey2` (ok/failed with reasons), `modeStats`, `efficiencyRanking`.
+
+### Not changed
+Daily Quest and Event (Bake-Off) modes are on hold until the core engine is confirmed stable on your phone.
+
 ## 4.1.0-exp (2026-12-11) — stability and optimization
 ### Fixed
 - Survey could get stuck ("Surveying skills for XP rates" forever). Root cause: an event badge such as "+25% Mining Speed" adds a line to the skill page header, so the bot never recognised it had arrived on that page. Header detection now allows extra lines. The survey also gives each skill 4 tries and the whole survey 2 minutes, and stuck recovery resets it. The same fix makes "train to Lv. N" work on skills with a live event.

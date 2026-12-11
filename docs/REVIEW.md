@@ -1,3 +1,20 @@
+# 4.1.1 review — iPhone regression (58 s recording, 4.1.0-exp)
+| Symptom | Root cause | Fix |
+|---|---|---|
+| "Surveying … (NaN/?)" | Survey label used `surveyIdx + 1` before the counter existed; skill list empty | Counter initialised; label guarded; panel strips NaN/undefined |
+| 100% idle, 0 XP/h | Survey looped (no tiles found) and ran before any mode action | Housekeeping only while busy; watchdog fallbacks after 20 s idle |
+| Quest Mode returns to Fishing | Phone "Smaller icons" tiles use `aria-label="Mining"`, `title="Mining · Lv. 15"`; 4.1.0/V3 only matched "Mining, Lv. 15" | Tiles read in both layouts; Wiki-link page detection |
+| Mode switch doesn't help | Same tile bug in every mode | as above |
+| Old "Why" after mode change | Mode change never cleared `st.why`, training target or quest box | `resetMode()` |
+| Shop visited repeatedly | Mode change / ON / stuck recovery wiped all timers | Timers never wiped; shop cadence rules |
+| Panel clipping | Whole panel scrolled, header lost | Fixed header, body scrolls, opaque |
+| (found in testing) Quest Mode stuck on Bake-Off tab | Quests tab can open on the event sub-tab | Click the Quests/Dailies sub-tab wherever it is |
+| (found in testing) Survey "timed out" | Budget counted time while paused | Budget counts only active survey time |
+
+V3 comparison: V3 used the same "Name, Lv. N" tile lookup, so it would fail the same way with Smaller icons. V3's simple "do the mode's work first" order is kept; housekeeping no longer runs ahead of it.
+
+Live-tested in the game at phone size (402×660 and 375×812) with Smaller icons on: Quest (sub-tab switch, real step started; Mining training from the Quests page with the hero idle), Max XP (cold start, failed-survey fallback), Gem Farming, Gold, Hybrid, Manual Grind (normal and a missing skill → logged → watchdog recovered in 34 s), five rapid mode switches (0 shop visits), minimised panel (kept running), export.
+
 # V4 review notes
 
 ## Reported bugs: verdicts
