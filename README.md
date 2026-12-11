@@ -6,6 +6,7 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
+| 4.2.3 | Beta — read-only weekly board adapter | [`loaders/v4.2.3.txt`](loaders/v4.2.3.txt) |
 | 4.2.2 | Beta — milestone state detection | [`loaders/v4.2.2.txt`](loaders/v4.2.2.txt) |
 | 4.2.1 | Beta — movable panel | [`loaders/v4.2.1.txt`](loaders/v4.2.1.txt) |
 | 4.2.0 | Beta — new UI and custom Hybrid | [`loaders/v4.2.0.txt`](loaders/v4.2.0.txt) |

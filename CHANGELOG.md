@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.2.3-beta (2026-12-11)
+- Read validated weekly board milestone flags and claimed quest counts; skip unknown or conflicting states.
+- Reset milestone guards on observed new week; export game version, layout, board and seasonal observations.
+- Document founder-provided research findings; seasonal execution deferred.
+
 ## 4.2.2-beta (2026-12-11)
 - Detect claimed milestone indicators before attempting a reward.
 - Skip unknown controls and export chest-state evidence; retain one-attempt guard.
