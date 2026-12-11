@@ -1,4 +1,4 @@
-/* DS Bot v4.1.2 (hotfix) — DragonScape Idle progression optimizer.
+/* DS Bot v4.1.3 — DragonScape Idle progression optimizer.
    Modes: Hybrid, Max XP, Gem Farming, Quest, Gold Farming, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.1.2-exp';
+  const VERSION = '4.1.3-exp';
   const KEY = 'dsb_v4_settings';
   const DEF = { on: true, mode: 'hybrid', gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -416,7 +416,11 @@
       if (mm) rows.push({ skill: mm[1] || skillOfVerb(mm[2]), text: mm[2], done: num(mm[3]), need: num(mm[4]), xp: num(mm[5]), gems: +mm[6], btn: b, state: T(b).toLowerCase() });
     }
     const pct = num(((m.innerText || '').match(/(?:Resets in [^\n]+|Weekly progress)\n\s*(\d+)%/) || [, '0'])[1]);
-    const days = btns(m).filter(b => /^Day \d/.test(T(b))).map(b => ({ b, label: T(b), open: /\d+\/6/.test(T(b)) ? num(T(b).split(' ').pop()) < 6 : /Today/.test(T(b)) }));
+    // 4.1.3: day buttons — "Day 1 0/6" (past), "Day 5 Today", "Day 6 in 16h" / "Day 7" (future). The selected one has a yellow border.
+    const days = btns(m).filter(b => /^Day \d/.test(T(b))).map(b => {
+      const t = T(b), cnt = t.match(/(\d+)\/(\d+)/), today = /Today/.test(t);
+      return { b, label: t, n: num(t), today, past: !!cnt && !today, done: cnt ? +cnt[1] >= +cnt[2] : false, selected: /border-yellow-500|bg-yellow-900/.test(b.className) };
+    });
     st.daily = { rows, pct, at: now(), days: days.map(d => d.label) };
     return { rows, pct, days, m };
   }
@@ -448,7 +452,7 @@
       if (st.objective.pressed && now() - st.objective.pressed < 60000) return false;
     }
     st.objective.pressed = now();
-    decide(src === 'daily' ? `Daily quest "${o.text}" (${o.done}/${o.need}) scored best` : `Story quest step "${o.text}" (${o.done}/${o.need})`, src === 'daily' ? st.dailyAlts : null);
+    decide(src === 'daily' ? `Daily quest${st.dailyDay ? ' (Day ' + st.dailyDay + ')' : ''} "${o.text}" (${o.done}/${o.need}) scored best` : `Story quest step "${o.text}" (${o.done}/${o.need})`, src === 'daily' ? st.dailyAlts : null);
     press(startBtn, (src === 'daily' ? 'Daily: ' : 'Quest step: ') + o.text);
     return true;
   }
@@ -491,15 +495,23 @@
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { press(c.btn, 'Claimed daily: ' + c.text); return true; }
     for (const b of btns(d.m)) { const mm = T(b).match(/^(\d+)% (\d+)$/); if (mm && +mm[1] <= d.pct && !b.disabled && !skipped('ms' + mm[1])) { skipFor('ms' + mm[1], 3600000); press(b, `Claimed ${mm[1]}% milestone (+${mm[2]} gems)`); return true; } }
+    // 4.1.3: finish Today first, then unfinished past days (oldest first), one day at a time
+    st.dayDone = st.dayDone || {};
+    const viewing = d.days.find(x => x.selected) || d.days.find(x => x.today);
+    const todayBtn = d.days.find(x => x.today);
+    if (todayBtn && viewing && !viewing.today && !recent(st.dayDone[todayBtn.n])) { press(todayBtn.b, 'Dailies: back to today (Day ' + todayBtn.n + ')'); return true; }
     const open = d.rows.filter(r => r.done < r.need && !skipped('obj:' + r.text));
-    if (!open.length) {
-      const day = d.days.find(x => x.open && !skipped('day:' + x.label));
-      if (day) { skipFor('day:' + day.label, 600000); press(day.b, 'Checking ' + day.label.replace(/\s.*/, '') + ' ' + day.label.split(' ')[1]); return true; }
+    const workable = open.filter(r => r.state === 'start' || r.state === 'stop' || r.state === 'active');
+    if (!workable.length) {
+      if (viewing) { st.dayDone[viewing.n] = now(); diag('dailies', `Day ${viewing.n} has nothing left to start`); }
+      const next = d.days.filter(x => x.past && !x.done && !recent(st.dayDone[x.n])).sort((a, b) => a.n - b.n)[0];
+      if (next) { decide(`Day ${viewing ? viewing.n : '?'} dailies are finished; moving to unfinished Day ${next.n} (${next.label.replace(/^Day \d+ /, '')})`); press(next.b, `Dailies: starting Day ${next.n}`); return true; }
       st.dailiesDone = now(); return false;
     }
     // score: gems+XP per estimated minute, bonus when the item also counts for the story quest
     const est = r => { const sv = st.survey[r.skill]; const row = sv && sv.rows.find(x => words(x.name).some(w => words(target(r.text)).includes(w))); return (r.need - r.done) * (row && row.secs ? row.secs : 4) / 60; };
     open.forEach(r => { r.score = (r.gems * 400 + r.xp) / Math.max(1, est(r)) * (1 + 0.5 * Math.max(0, overlap(r.text) - 1)); });
+    st.dailyDay = viewing ? viewing.n : null;
     st.dailyAlts = open.slice().sort((a, b) => b.score - a.score).slice(0, 4).map(r => `${r.text}: ${r.xp.toLocaleString()} XP + ${r.gems} gems, ~${Math.round(est(r))} min${overlap(r.text) > 1 ? ', also counts for the story quest' : ''}`);
     const best = open.filter(r => r.state === 'start' || r.state === 'stop' || r.state === 'active').sort((a, b) => b.score - a.score)[0];
     if (!best) return false;

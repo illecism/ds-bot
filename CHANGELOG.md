@@ -1,5 +1,8 @@
 # DS Bot changelog
 
+## 4.1.3-exp (2026-12-11)
+- Dailies now work through past days: Today's dailies first, then each unfinished past day (oldest first, e.g. Day 1 → Day 4), one day at a time until it is finished. Applies to Hybrid and Gem Farming. The "Why" line names the day being worked.
+
 ## 4.1.2-exp (2026-12-11) — hotfix
 - Fixed: the Combat page wasn't recognised on saves where dungeons aren't unlocked yet, so the combat check was skipped (`nav-fail: could not open the combat page`). Combat is now recognised from its Targets list (Fight buttons or area headers) or the combat Wiki link. Found in the first iPhone export of 4.1.1; nothing else changed.
 
