@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.2.2-beta (2026-12-11)
+- Detect claimed milestone indicators before attempting a reward.
+- Skip unknown controls and export chest-state evidence; retain one-attempt guard.
+- Includes movable panel from 4.2.1.
+
 ## 4.2.1-beta (2026-12-11)
 - Drag handle for compact and expanded panel, persistent placement and reset control.
 - Viewport and panel resizing clamp position; gameplay engine unchanged.

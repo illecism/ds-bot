@@ -1,4 +1,4 @@
-/* DS Bot v4.2.1 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.2.2 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.2.1-beta';
+  const VERSION = '4.2.2-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: true, mode: 'hybrid', panelPosition: null, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -485,8 +485,9 @@
       const t = T(b), cnt = t.match(/(\d+)\/(\d+)/), today = /Today/.test(t);
       return { b, label: t, n: num(t), today, past: !!cnt && !today, done: cnt ? +cnt[1] >= +cnt[2] : false, selected: /border-yellow-500|bg-yellow-900/.test(b.className) };
     });
-    st.daily = { rows, pct, at: now(), days: days.map(d => d.label) };
-    return { rows, pct, days, m };
+    const milestones = readMilestones(m, pct);
+    st.daily = { rows, pct, at: now(), days: days.map(d => d.label), milestones: milestones.map(({btn,...data})=>data) };
+    return { rows, pct, days, milestones, m };
   }
   // how many known objectives would this item progress? (multi-objective bonus)
   const VERB = { Catch: 'Fishing', Cook: 'Cooking', Chop: 'Woodcutting', Burn: 'Firemaking', Mine: 'Mining', Smelt: 'Smithing', Smith: 'Smithing', Craft: 'Crafting', Fletch: 'Fletching', Brew: 'Brewing', Defeat: 'Combat', Pickpocket: 'Thieving', Survey: 'Exploring', Offer: 'Prayer', Bury: 'Prayer', Harvest: 'Farming' };
@@ -553,15 +554,64 @@
     return false;
   }
 
-  // A milestone may look clickable after being claimed. Make at most one attempt per threshold per session.
-  function canTryMilestone(attempts, threshold, pct) { return threshold <= pct && !attempts[threshold]; }
+  // Inspect each chest's own markers, not the whole board (which may contain other claimed chests).
+  function milestoneStatus(e,pct,threshold) {
+    const label = e.labels.join(' ').toLowerCase();
+    const classes = e.classes.join(' ').toLowerCase();
+    const glyph = e.text + ' ' + e.labels.join(' ');
+    const check = e.shapes.some(v => {
+      const p = String(v).toLowerCase().replace(/[\s,]+/g,'');
+      return /^(m20[6]l?9[1]7l?4[1]2|20[6]9[1]74[1]2|m5[1]2l4[4]l1[0]-1[0]|m5[1]2l4[4]1[0]-1[0]|m4\.5[1]2\.75l6[6]9-13\.5)$/.test(p);
+    });
+    if (/\b(?:already\s+claimed|claimed|collected|redeemed)\b/.test(label.replace(/\b(?:not\s+claimed|unclaimed|not\s+collected)\b/g,'')) ||
+        /[✓✔☑]/.test(glyph) || /\b(?:lucide-check(?:-circle(?:-2)?|-check)?|icon-check|check-circle|checkmark|check-circle-fill)\b/.test(classes) || check ||
+        (e.greenBadge && e.hasSmallIcon)) return 'claimed';
+    if (threshold>pct) return 'locked';
+    if(e.disabled || /\b(?:locked|unavailable)\b/.test(label)) return 'unavailable';
+    if (/\b(?:unclaimed|not\s+claimed|claimable|ready\s+to\s+claim|claim\s+(?:reward|milestone|\d+%|\d+\s+gems))\b/.test(label) || e.goldRing) return 'claimable';
+    return 'unknown';
+  }
+  function readMilestones(m,pct) {
+    const out=[];
+    for(const b of btns(m)) {
+      const mm=T(b).match(/^(20|40|60|80|100)%\s+(\d+)$/);
+      if(!mm) continue;
+      const threshold=+mm[1],gems=+mm[2];
+      const nodes=[b,...b.querySelectorAll('*')].slice(0,100);
+      const labels=nodes.flatMap(n=>['aria-label','title','alt','data-state','data-status','data-claimed'].map(a=>{
+        const v=n.getAttribute(a);return a==='data-claimed'&&v==='true'?'claimed':v;
+      }).filter(Boolean)).slice(0,30);
+      const classes=nodes.map(n=>n.getAttribute('class')||'').filter(Boolean).slice(0,35);
+      const shapes=nodes.filter(n=>/^(path|polyline)$/i.test(n.tagName)).map(n=>n.getAttribute('d')||n.getAttribute('points')||'').slice(0,16);
+      const greenBadge=nodes.some(n=>{const c=n.getAttribute('class')||'';return /(?:bg|border)-(?:green|emerald|lime|teal)-\d+/.test(c)&&/rounded-full/.test(c)&&!!n.querySelector('svg');});
+      const hasSmallIcon=nodes.some(n=>n.tagName.toLowerCase()==='svg'&&(/(?:check|w-[2345]\b|size-[2345]\b)/.test(n.getAttribute('class')||'')||(+n.getAttribute('width')>0&&+n.getAttribute('width')<=24)));
+      const goldRing=classes.some(c=>/(?:border|ring)-(?:yellow|amber|gold)-\d+/.test(c));
+      const evidence={text:T(b),labels,classes,shapes,greenBadge,hasSmallIcon,goldRing,disabled:b.disabled||b.getAttribute('aria-disabled')==='true'};
+      const status=milestoneStatus(evidence,pct,threshold);
+      out.push({threshold,gems,status,evidence,btn:b});
+    }
+    return out;
+  }
+  // A claimed or unknown chest is never clicked. Keep the existing per-session attempt guard as a second layer.
+  function canTryMilestone(attempts, threshold, pct, status='claimable') { return status==='claimable' && threshold <= pct && !attempts[threshold]; }
   function dailiesJob() {
     { const r = reach('dailies', 'QUESTS', () => { const d = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Dailies' && b.closest('main')); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
     const d = readDailies(); if (!d) return false;
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { rewardPress(c.btn, 'Claim daily: ' + c.text, 'dailyWindow', c.gems, c.xp); return true; }
     st.milestoneAttempts = st.milestoneAttempts || {};
-    for (const b of btns(d.m)) { const mm = T(b).match(/^(\d+)% (\d+)$/); if (mm && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && canTryMilestone(st.milestoneAttempts, +mm[1], d.pct)) { if (rewardPress(b, `Claim ${mm[1]}% milestone`, 'milestoneWindow', +mm[2])) st.milestoneAttempts[+mm[1]] = now(); return true; } }
+    st.milestoneSeen=st.milestoneSeen||{};
+    for(const chest of d.milestones) {
+      const {threshold,gems,status,evidence,btn:b}=chest;
+      if(st.milestoneSeen[threshold]!==status){
+        st.milestoneSeen[threshold]=status;
+        diag('milestone-state',threshold+'%: '+status,{threshold,gems,status,evidence});
+      }
+      if(canTryMilestone(st.milestoneAttempts,threshold,d.pct,status)){
+        if(rewardPress(b,'Claim '+threshold+'% milestone','milestoneWindow',gems))st.milestoneAttempts[threshold]=now();
+        return true;
+      }
+    }
     // 4.1.3: finish Today first, then unfinished past days (oldest first), one day at a time
     st.dayDone = st.dayDone || {};
     const viewing = d.days.find(x => x.selected) || d.days.find(x => x.today);
@@ -1061,7 +1111,7 @@
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
-      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
+      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, milestones: st.daily.milestones, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; unknown and reward windows are excluded from activity rates.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
@@ -1101,7 +1151,7 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.1 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.2 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Training XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
