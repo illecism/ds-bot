@@ -10,7 +10,7 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 | 4.0.1 | Previous beta | [`loaders/v4.0.1.txt`](loaders/v4.0.1.txt) |
 | 3.0.0 | Stable | [`loaders/v3.0.0.txt`](loaders/v3.0.0.txt) |
 
-Each loader is a short bookmarklet pinned to one tagged release on jsDelivr, so a bookmark never picks up untested changes. To downgrade, use another version's loader. Reload the game page before switching versions.
+Each loader is a short bookmarklet pinned to one release's exact commit on jsDelivr (see [RELEASES.md](RELEASES.md)), so a bookmark never picks up untested changes. To downgrade, use another version's loader. Reload the game page before switching versions.
 
 If a loader can't reach jsDelivr, every version also has a self-contained bookmarklet at `dist/v<version>/bookmarklet.txt`.
 
@@ -49,7 +49,9 @@ tools/     build script
 ```
 node tools/build.js src/dsbot-v4.js 4.1.1
 git add -A && git commit -m "Release 4.1.1"
-git tag v4.1.1 && git push origin main --tags
+git push
+node tools/build.js src/dsbot-v4.js 4.1.1 $(git rev-parse HEAD)   # pin the loader to that commit
+git add -A && git commit -m "Pin 4.1.1 loader" && git push
 ```
 
 Add the new loader to the table above after it has been tested.

@@ -1,0 +1,13 @@
+# Releases
+
+Loaders are pinned to the exact commit of each release, so a bookmark always loads the same code.
+
+| Version | Commit | Build |
+|---|---|---|
+| 4.1.0 | d36b15b3306ea3fa3bab0e19ef527ff6066806a0 | dist/v4.1.0/dsbot.min.js |
+| 4.0.1 | 4d993604e2698a302035cd2c3e1d0f45f5978e87 | dist/v4.0.1/dsbot.min.js |
+| 3.0.0 | 1fc115f8c77821fe06a3783eeb1b60dba800584a | dist/v3.0.0/dsbot.min.js |
+
+To pin a new release: commit and push its build, then point its loader at that commit with
+`node tools/build.js src/dsbot-v4.js <version> <commit>`.
+Tags are optional; you can add them on GitHub (Releases → Draft a new release → pick the commit).

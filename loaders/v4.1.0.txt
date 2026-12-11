@@ -1,1 +1,1 @@
-javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/illecism/ds-bot@v4.1.0/dist/v4.1.0/dsbot.min.js';s.onerror=function(){alert('DS Bot v4.1.0 could not load. Check your connection.')};document.head.appendChild(s)})()
+javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/illecism/ds-bot@d36b15b3306ea3fa3bab0e19ef527ff6066806a0/dist/v4.1.0/dsbot.min.js';s.onerror=function(){alert('DS Bot v4.1.0 could not load. Check your connection.')};document.head.appendChild(s)})()
