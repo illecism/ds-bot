@@ -1,4 +1,4 @@
-/* DS Bot v4.5.4 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.5 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.4-beta';
+  const VERSION = '4.5.5-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: false, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -147,12 +147,18 @@
   function eventLines(text) {
     return String(text||'').split('\n').map(x=>x.trim()).filter(x=>x.length>0&&x.length<=100&&(/^(?:The )?(?:Winter Bake-Off|Elemental Apprenticeship|Air Circle|Fire Circle|Storm Circle)(?:\s*[·–—].*)?$/i.test(x)||/^(?:Ends in|Starts in|your apprenticeship ends in)\s+[\d\s.,a-z]+$/i.test(x)||/^[+-]\d+%\s+[A-Za-z ]+\s+(?:Speed|XP)$/i.test(x)||/^\d+\s*\/\s*\d+\s*(?:quests)?$/i.test(x))).slice(0,24);
   }
+  function visibleActivityEvidence(text){
+    const line=String(text||'').split('\n').map(x=>x.trim()).find(x=>/^(?:FISHING|WOODCUTTING|COOKING|MINING|SMITHING|FIREMAKING|CRAFTING|FLETCHING|THIEVING|EXPLORING|FARMING|SPELLCRAFTING|BREWING|PRAYER|COMBAT|MELEE|RANGED|MAGIC):\s+\S/i.test(x));
+    if(!line)return null;
+    const i=line.indexOf(':');
+    return {skill:line.slice(0,i),item:line.slice(i+1).trim(),xpPerHour:null,successPct:null,bank:null,source:'visible activity text'};
+  }
   function activityEvidence(label) {
     const v=String(label||'').match(/^([A-Za-z][A-Za-z' ]{0,30}):\s+(.{1,90}?)\s+Click to open\s+.{1,45}?\s+([\d,]+(?:\.\d+)?) XP per hour(?:\s+(\d+(?:\.\d+)?)% success)?(?:\s+([\d,]+)\s+.{1,90}? in your bank)?$/i);
     if(!v)return null;
     const xp=Number(v[3].replace(/,/g,'')),chance=v[4]==null?null:Number(v[4]),bank=v[5]==null?null:Number(v[5].replace(/,/g,''));
     if(!Number.isFinite(xp)||xp<0||chance!==null&&(chance<0||chance>100)||bank!==null&&!Number.isSafeInteger(bank))return null;
-    return {skill:v[1],item:v[2],xpPerHour:xp,successPct:chance,bank};
+    return {skill:v[1],item:v[2],xpPerHour:xp,successPct:chance,bank,source:'accessible banner'};
   }
   // Research-backed reference data, not authority for current availability or purchases.
   const EVENT_REFERENCE_BUILD='2.154.0';
@@ -320,6 +326,14 @@
   function eventFocusAdvice(recommendations,seasonal,t) {
     const rec=recommendations.find(x=>x.kind==='events');
     if(rec)return {title:rec.title,detail:rec.why};
+    const b=seasonal&&seasonal.bake, w=seasonal&&seasonal.pages&&seasonal.pages.bakeoff;
+    const fresh=seasonal&&Number.isFinite(seasonal.at)&&t>=seasonal.at&&t-seasonal.at<=120000;
+    if(fresh&&b&&b.referenceMatches&&b.qualified===false&&!(w&&w.clock&&w.clock.estimateAt<=t)){
+      const recipe=(seasonal.recipes||[]).find(r=>r.name==='Spiced Yule Log');
+      if(recipe&&recipe.status==='ingredients available')return {title:'First Bake-Off dish · '+recipe.name,detail:'Open Quests → The Winter Bake-Off. Verify the event is open and tap Bake yourself. '+recipe.batches+' possible attempts from observed stock; check rewards after a successful bake.'};
+      if(recipe)return {title:'Review Bake-Off ingredients',detail:recipe.ingredients.map(i=>i.name+': '+(i.have??'?')+'/'+i.need).join(' · ')+'. Check the live recipe and ingredient sources.'};
+    }
+    if(fresh&&b&&b.qualified===true&&Number.isSafeInteger(b.reached)&&Number.isSafeInteger(b.shared)&&b.reached>b.shared)return {title:'Review shared Bake-Off rewards',detail:'Observed '+b.reached+' reached and '+b.shared+' claimed tiers. Check the live event reward controls manually.'};
     const observed=seasonal&&Number.isFinite(seasonal.at)&&t>=seasonal.at&&t-seasonal.at<=120000;
     const tabs=observed&&Array.isArray(seasonal.discovered)?seasonal.discovered.filter(x=>Number.isFinite(x.lastSeenAt)&&t>=x.lastSeenAt&&t-x.lastSeenAt<=120000):[];
     if(tabs.length)return {title:'Review limited-time events',detail:'Recently seen: '+tabs.map(x=>x.label).join(' · ')+'. Open an event in the game to inspect its current objective and deadline.'};
@@ -346,12 +360,19 @@
     const count=counts.length&&counts.every(n=>n===counts[0])?counts[0]:null;
     return {at:t,context:clean(context)||null,count,items:items.slice(0,13),unmet,conflict:counts.length>0&&count===null,native:typeof native==='boolean'?native:null,status:counts.length>0&&count===null?'conflicting indicators':count>0||items.length?'upgrade observed':count===0?'zero reported':'not observed'};
   }
+  function retainEquipment(history,e){
+    const next={...(history||{})};
+    if(e&&e.context&&['upgrade observed','zero reported','conflicting indicators'].includes(e.status)){
+      next[e.context]=e;
+    }
+    return next;
+  }
   function observeEquipment(g,t){
     if(document.visibilityState!=='visible')return;
     const root=document.getElementById('root');if(!root)return;
     const records=[];
     const modalHead=Array.from(root.querySelectorAll('h1,h2,h3,h4,[role="heading"]')).filter(vis).map(T).filter(x=>/^[A-Za-z][A-Za-z' ]{0,30}\s*·\s*Equipment$/i.test(x));
-    const headers=Array.from(root.querySelectorAll('button[title="Equipment"]')).filter(vis).slice(0,8);
+    const headers=Array.from(root.querySelectorAll('button')).filter(b=>vis(b)&&(b.title==='Equipment'||/^Equipment(?:\s*▲\s*\d+)?$/i.test(T(b)))).slice(0,8);
     for(const b of headers){
       records.push({header:true,title:'',text:T(b)});
       for(const el of Array.from(b.querySelectorAll('[title]')).filter(vis).slice(0,12))records.push({header:true,title:el.title,text:T(el)});
@@ -362,7 +383,10 @@
     const context=modalHead.length===1?modalHead[0].replace(/\s*·\s*Equipment$/i,''):selected.length===1?(selected[0].getAttribute('aria-label')||selected[0].title||'').split(/, Lv\.| · Lv\./)[0]:null;
     const native=g&&g.meta&&g.meta.grants&&g.meta.grants.auto_equip_best===true?g.autoEquipBestEnabled===true:null;
     const e=equipmentEvidence(records,context,t,native);
-    st.equipment=e;
+    st.equipmentCurrent=e;
+    st.equipmentHistory=retainEquipment(st.equipmentHistory,e);
+    const retained=Object.values(st.equipmentHistory).filter(x=>x.status==='upgrade observed').sort((a,b)=>b.at-a.at);
+    st.equipment=e.status!=='not observed'?e:retained[0]||e;
     if(e.status==='upgrade observed'&&!e.conflict){
       const key=JSON.stringify([e.context,e.count,e.items]);
       if(st.equipmentKey!==key){st.equipmentKey=key;diag('equipment-observed','Equipment upgrade indicator',{context:e.context,count:e.count,items:e.items});}
@@ -374,13 +398,14 @@
     const g=gameState();
     const tabs=m?[...m.querySelectorAll('button[role="tab"]')].filter(vis).map(b=>({label:(b.getAttribute('aria-label')||T(b)).slice(0,100),selected:b.getAttribute('aria-selected')==='true'})).filter(x=>x.label).slice(0,16):[];
     const bannerCandidates=btns().filter(b=>!b.closest('main')).map(b=>(b.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim()).filter(x=>/^[A-Za-z][A-Za-z' ]{0,30}: .{1,100}Click to open/i.test(x)).slice(0,5);
-    const activeBanner=bannerCandidates.map(activityEvidence).find(Boolean)||null;
+    const activeBanner=bannerCandidates.map(activityEvidence).find(Boolean)||visibleActivityEvidence(topText());
     const carryover=/(?:^|\n)\s*Rewards from last week's board\s*(?:\n|$)/i.test(t);
     const pg=page();
     const season=tabs.filter(x=>!/^(?:Quest|Quests|Dailies)$/i.test(x.label));
-    if(pg==='events'||season.some(x=>x.selected)){
+    const eventContext=pg==='events'||pg==='quests'||pg==='dailies'||season.some(x=>eventKind(x.label)!=='unknown');
+    if(eventContext&&(pg==='events'||season.some(x=>x.selected))){
       st.eventObservation={at:now(),page:pg,lines:eventLines(t),tabs:season};
-    }else if(season.length){
+    }else if(eventContext&&season.length){
       st.eventObservation={...(st.eventObservation||{}),tabs:season,tabsAt:now()};
     }
     if(pg==='dailies'||state==='board-loading'||state==='board-locked'){
@@ -663,7 +688,7 @@
     st.confSeen = 0;
 
     const req = overlay(/Requirement Missing/); if (req) return handleRequirement(req);
-    const bait = overlay(/Get Bait/); if (bait && now() - (st.baitAt || 0) < 10000) return handleBait(bait);
+    const bait = overlay(/Get Bait/); if (bait) return handleBait(bait);
 
     const chain = overlay(/Start Quest Chain\?/);
     if (chain) { const b = btn(/^Start Quest$/, chain); if (b && allowsStory(S)) { press(b, 'Started quest chain'); return true; } }
@@ -686,6 +711,9 @@
     return false;
   }
   function handleConfirm(conf) {
+    if (st.baitReview&&/bait|feather|worm/i.test(T(conf))) {
+      st.task='Confirm bait type, quantity and total in game';st.buyAt=0;return true;
+    }
     if (now() - st.buyAt < 8000) {
       const ten = st.bulk && !st.qtyDone && btn(/^10$/, conf);
       const unit = num((conf.innerText.match(/Price:\s*([\d,]+)/) || [, '0'])[1]);
@@ -695,7 +723,14 @@
         const isGem = !!conf.querySelector('img[src*="currency_gems"]');
         const expected = num((conf.innerText.match(/Price:\s*([\d,]+)/) || conf.innerText.match(/Buy · ([\d,]+)/) || [, '0'])[1]);
         const before = isGem ? gems() : coins();
-        press(c, 'Bought ' + (lines(conf)[1] || 'item'));
+        const reserve=isGem?S.gemReserve:S.coinReserve;
+        const allowed=isGem?S.spendGems:S.spendCoins;
+        if(!allowed||!Number.isSafeInteger(expected)||expected<=0||before-expected<reserve){
+          st.task='Purchase requires manual review';st.buyAt=0;
+          diag('purchase-review','Confirmation price or permission unavailable',{expected,isGem});return true;
+        }
+        const label=lines(conf)[1]||'item';
+        press(c, 'Purchase requested: '+label+' · '+expected+' '+(isGem?'gems':'coins'));
         auditPurchase(isGem, expected, before);
         st.buyAt = 0; st.shopTry = null; st.bulk = st.qtyDone = false; return true;
       }
@@ -710,7 +745,8 @@
     if (!expected) return;
     setTimeout(() => {
       const after = isGem ? gems() : coins(), spent = before - after;
-      if (spent > 0 && Math.abs(spent - expected) > Math.max(1, expected * 0.01)) diag('anomaly', 'Purchase charged a different amount than shown', { isGem, shown: expected, charged: spent });
+      const result=document.visibilityState!=='visible'?'unobserved':spent===expected?'matched balance delta':'balance delta differs';
+      diag(result==='balance delta differs'?'anomaly':'purchase-audit',result,{isGem,shown:expected,charged:spent});
     }, 2500);
   }
   function handleRequirement(req) {
@@ -734,12 +770,12 @@
   function secsOf(item) { for (const sv of Object.values(st.survey)) { const r = sv.rows.find(r => r.name.toLowerCase() === item.toLowerCase()); if (r && r.secs) return r.secs; } return 0; }
   function remainingObjective() { const o = st.objective; return o && o.need > o.done ? o.need - o.done : 0; }
   function handleBait(bait) {
-    const fast = S.spendGems && btns(bait).filter(b => !b.disabled && /Speed/.test(T(b)) && b.querySelector('img[src*="currency_gems"]')).sort((a, b) => price(b) - price(a)).find(b => price(b) * 10 <= gems() - S.gemReserve);
-    if (fast) { st.buyAt = now(); st.bulk = false; st.needBait = 0; st.baitBought = now(); press(fast, 'Buying speed bait'); return true; }
-    const cb = S.spendCoins && coinBtn(bait);
-    if (cb && price(cb) <= coins() - S.coinReserve) { st.buyAt = now(); st.bulk = true; st.needBait = 0; st.baitBought = now(); press(cb, 'Buying bait'); return true; }
-    const x = btns(bait).find(b => b.getAttribute('aria-label') === 'Close') || btn(/^Cancel$/, bait);
-    if (x) press(x, 'Out of bait — not enough coins above reserve'); st.needBait = 0; return true;
+    // Do not infer bait type or quantity from the first currency button.
+    const detail=T(bait).slice(0,180);
+    st.task='Bait needed · select the correct bait and quantity in game';
+    st.needBait=0;st.buyAt=0;st.bulk=false;st.qtyDone=false;
+    if(st.baitReview!==detail){st.baitReview=detail;diag('purchase-review','Manual bait selection required',{objective:st.objective?.text||null,detail});}
+    return true;
   }
 
   // ---------- gathering (inventory-aware, with dependency stack) ----------
@@ -884,6 +920,7 @@
     st.objective.pressed = now();
     decide(src === 'daily' ? `Daily quest${st.dailyDay ? ' (Day ' + st.dailyDay + ')' : ''} "${o.text}" (${o.done}/${o.need}) scored best` : `Story quest step "${o.text}" (${o.done}/${o.need})`, src === 'daily' ? st.dailyAlts : null);
     press(startBtn, (src === 'daily' ? 'Daily: ' : 'Quest step: ') + o.text);
+    if(src==='quest')st.objectiveCheck={key,text:o.text,at:now(),targetWords:tw,skill:skillOfVerb(o.text)};
     return true;
   }
 
@@ -1305,7 +1342,7 @@
     return true;
   }
   // drop in-progress work (not timers, not measurements)
-  function clearWork() { st.gstack = []; st.objective = null; st.train = null; st.cont = null; st.hk = null; st.surveyStart = 0; st.surveyIdx = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; st.reach = {}; st.grindMiss = {}; }
+  function clearWork() { st.objectiveCheck=null; st.gstack = []; st.objective = null; st.train = null; st.cont = null; st.hk = null; st.surveyStart = 0; st.surveyIdx = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; st.reach = {}; st.grindMiss = {}; }
   // 4.1.1: a mode change clears everything that belonged to the old mode, including its explanation
   function resetMode() { clearWork(); st.why = null; st.task = ''; st.qinfo = null; st.dailiesDone = st.questsDone = 0; st.timers.questcheck = st.timers.dailiescheck = 0; st.idleSince = 0; st.choiceAt = 0; for (const k of ['mode','verified','daily','quest','grind']) delete st.skip['rescue:' + k]; }
 
@@ -1430,8 +1467,18 @@
     }
     return false;
   }
+  function objectiveObservation(check,a,t){
+    if(!check||t-check.at<20000)return 'pending';
+    if(a&&check.targetWords.length&&check.targetWords.every(w=>words(a.item).includes(w))&&(!check.skill||same(check.skill,a.skill)))return 'activity matched';
+    return 'activity not verified';
+  }
   function step() {
     if(eventFocusActive(S))return;
+    if(st.objectiveCheck&&now()-st.objectiveCheck.at>=20000){
+      const check=st.objectiveCheck;st.objectiveCheck=null;
+      const a=activity(),status=objectiveObservation(check,a,now());
+      diag(status==='activity matched'?'objective-check':'objective-fail',status,{objective:check.text,observed:a?.key||null,note:'Activity match alone does not verify quest credit; dependency gathering may be legitimate.'});
+    }
     if (handlePopups()) return;
     const claimTop = btn(/^Quest done!/); if (claimTop && allowsStory(S)) { rewardPress(claimTop, 'Claim quest', 'storyWindow'); return; }
     const auto = S.respectAuto && automationActive();
@@ -1497,8 +1544,8 @@
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, gemSources:s.gemSources||null, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
-      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, equipment:st.equipment||null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
-      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
+      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, equipment:st.equipment||null, equipmentCurrent:st.equipmentCurrent||null,equipmentHistory:st.equipmentHistory||{}, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
+      events: st.events, surveyFreshness:{note:'Survey rows are snapshots, not current inventory. Live stock is separate and unknown stays null.',source:st.surveyResult||null,skills:Object.fromEntries(Object.entries(st.survey).map(([k,v])=>[k,{stale:!!v.stale,level:v.level??null,observedLevel:st.levels[k]??null}])),liveStock:Object.fromEntries([...new Set(Object.values(st.survey).flatMap(v=>v.rows.filter(r=>r.count!==null).map(r=>r.name)))].map(name=>[name,invCount(name)]))}, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       sessionTimeMinutes: Object.fromEntries(Object.entries(st.sessionClock?.totals||{}).map(([k,v])=>[k,+(v/60000).toFixed(2)])),
@@ -1540,13 +1587,13 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.4 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.5 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
-<div class="card"><div class="row"><div class="eyebrow">Equipment review</div><button data-a="observe">Refresh</button></div><div data-f="gearStatus"></div><div class="muted" data-f="gearContext"></div><div class="log" data-f="gearItems"></div><div class="muted">Open the game Equipment screen to inspect upgrades. Equip in game manually.</div></div><div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
-<div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="events">Limited-time events<small>Event guidance · hands-off gameplay</small></button><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Hybrid advisor</div><button data-a="observe">Refresh</button></div><div class="muted">Recommendations only. Existing mode priorities above control gameplay.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
-<div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Event companion · read-only. Open each event in the game, then refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
+<div class="card"><div class="row"><div class="eyebrow">Equipment review</div><button data-a="observe">Refresh</button></div><div data-f="gearStatus"></div><div class="muted" data-f="gearContext"></div><div class="log" data-f="gearItems"></div><div class="muted">Last observed upgrades are retained by context for this session. Recheck the game Equipment screen before equipping manually.</div></div><div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
+<div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="events">Limited-time events<small>Manual event checklist · no automatic starts</small></button><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Recommendation filters</div><button data-a="observe">Refresh</button></div><div class="muted">These filters only sort suggestions; Primary focus controls the current mode.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
+<div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Manual event checklist. Open each event in the game, verify its requirements, and refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
 <div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gems in reward windows</span><b data-f="rewardGems"></b></div><div class="row"><span>Other observed gems</span><b data-f="otherGems"></b></div><div class="row"><span>Unobserved gems</span><b data-f="gapGems"></b></div><div class="muted">Other gains may include manual promo codes; source not proven.</div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
@@ -1607,11 +1654,11 @@
     A('min').textContent=minimized?'DS':'−';A('min').setAttribute('aria-label',minimized?'Expand panel':'Collapse panel');A('pause').textContent=S.on?'Ⅱ':'▶';A('pause').setAttribute('aria-label',S.on?'Pause bot':'Start bot');if(minimized)return;
     const a=activity(),p=(topText().match(/(\d+)%/)||[,0])[1],m=a&&measured(a.key),eta=levelEta(),left=lines(topBar()).find(l=>/ left$/.test(l));
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
-    set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text:'No decision recorded');
+    set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text+(eventFocusActive(S)&&st.why.alts?.length?' · '+st.why.alts[0]:''):'No decision recorded');
     const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
-    const gear=st.equipment,gearFresh=gear&&now()-gear.at>=0&&now()-gear.at<=120000;
+    const gear=st.equipment,gearFresh=gear&&now()-gear.at>=0;
     set('gearStatus',!gearFresh?'No recent equipment observation':gear.conflict?'Conflicting indicators — review in game':gear.count>0?gear.count+' upgrade slot'+(gear.count===1?'':'s')+' reported':gear.items.length?'Upgrade available':gear.count===0?'Zero upgrades reported':'No upgrade indicator observed');
-    set('gearContext',gearFresh?[gear.context||'Context not confirmed',Math.max(0,Math.round((now()-gear.at)/1000))+'s ago',gear.native===true?'Native Auto-Equip enabled':''].filter(Boolean).join(' · '):'');
+    set('gearContext',gearFresh?[gear.context||'Context not confirmed',Math.max(0,Math.round((now()-gear.at)/1000))+'s ago',st.equipmentCurrent?.status==='not observed'?'Last seen · recheck in game':'',gear.native===true?'Native Auto-Equip enabled':''].filter(Boolean).join(' · '):'');
     set('gearItems',gearFresh?[...gear.items.map(x=>'Review '+x),...(gear.unmet?['Requirement warning observed']:[])].join('\n'):'');
     const gs=stat.gemSources||{};set('rewardGems',short(gs.rewardWindow||0));set('otherGems',short(gs.otherObserved||0));set('gapGems',short(gs.unobserved||0));
     const tm=st.sessionClock?.totals||{},fmtTime=v=>((v||0)/60000).toFixed(1)+' min';set('foregroundTime',fmtTime(tm.foreground));set('pausedTime',fmtTime(tm.paused));set('gapTime',fmtTime(tm.suspendedOrUnobserved));
