@@ -1,5 +1,11 @@
 # DS Bot changelog
 
+## 4.1.5-beta (2026-12-11)
+- Fix clean XP/hour history index and separate gross and net coin rates.
+- Avoid repeated milestone claims within a loaded session.
+- Improve diagnostic evidence for unreadable Firemaking XP and daily progress.
+- Ten new regression assertions; iPhone validation pending.
+
 ## 4.1.4-beta (2026-12-11)
 - Conservative clean activity XP accounting and reward-window audit; isolate old measurement cache.
 - Improve daily ETA target lookup, refresh stale skill surveys after levels change, report unreadable XP labels, and export fresh daily progress when visible.

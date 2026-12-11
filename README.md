@@ -6,7 +6,8 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
-| 4.1.4 | Beta — accounting fixes, not phone-tested | [`loaders/v4.1.4.txt`](loaders/v4.1.4.txt) |
+| 4.1.5 | Beta — rate and milestone hotfix | [`loaders/v4.1.5.txt`](loaders/v4.1.5.txt) |
+| 4.1.4 | Previous beta | [`loaders/v4.1.4.txt`](loaders/v4.1.4.txt) |
 | 4.1.3 | Stable (promoted by project owner; iPhone validation of 4.1.3 pending) | [`loaders/v4.1.3.txt`](loaders/v4.1.3.txt) |
 | 4.1.2 | Previous hotfix | [`loaders/v4.1.2.txt`](loaders/v4.1.2.txt) |
 | 4.1.1 | Known working iPhone rollback | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |

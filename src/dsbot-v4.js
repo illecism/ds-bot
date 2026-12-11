@@ -1,4 +1,4 @@
-/* DS Bot v4.1.4 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.1.5 beta — DragonScape Idle progression optimizer.
    Modes: Hybrid, Max XP, Gem Farming, Quest, Gold Farming, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.1.4-beta';
+  const VERSION = '4.1.5-beta';
   const KEY = 'dsb_v4_settings';
   const DEF = { on: true, mode: 'hybrid', gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -283,7 +283,7 @@
   function sample() {
     const b = balances(), x = xpTotal(), lv = totalLvl(), a = activity(), t = now(), g = gameState();
     if (!b) return;
-    if (!st.stats) { st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0]], src: b.src, lt: t, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, trainingXP: 0 }; st.breakdown = {}; return; }
+    if (!st.stats) { st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0, 0, 0]], src: b.src, lt: t, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, trainingXP: 0 }; st.breakdown = {}; return; }
     const s = st.stats, dt = t - (s.lt || t);
     if (b.c > s.lc) s.cIn += b.c - s.lc; else if (b.c < s.lc) s.cOut += s.lc - b.c;
     if (b.g > s.lg) s.gIn += b.g - s.lg; else if (b.g < s.lg) s.gOut += s.lg - b.g;
@@ -303,11 +303,11 @@
       const e = st.act[key] || (st.act[key] = { xp: 0, coins: 0, ms: 0, cleanMs: 0 }); e.ms += dt;
       if (source === 'training') { e.cleanMs += dt; e.xp += dx; if (b.c > s.lc) e.coins += b.c - s.lc; }
       if (S.on) { const k = category(); st.breakdown[k] = (st.breakdown[k] || 0) + dt; }
-      const ms = st.modeStats[S.mode] || (st.modeStats[S.mode] = { minutes: 0, xp: 0, idleMinutes: 0 });
-      ms.minutes += dt / 60000; if (x != null && s.lx != null && x > s.lx) ms.xp += x - s.lx; if (isIdle()) ms.idleMinutes += dt / 60000;
+      const ms = st.modeStats[S.mode] || (st.modeStats[S.mode] = { minutes: 0, xp: 0, trainingXP: 0, idleMinutes: 0 });
+      ms.minutes += dt / 60000; if (source === 'training') ms.trainingXP += dx; if (x != null && s.lx != null && x > s.lx) ms.xp += x - s.lx; if (isIdle()) ms.idleMinutes += dt / 60000;
     }
     s.lc = b.c; s.lg = b.g; s.src = b.src; s.lx = x; s.lt = t; s.lv = lv; s.lastKey = currentKey; s.lastSkillXP = g && g.xp ? {...g.xp} : null;
-    s.hist.push([t, x, b.c, s.trainingXP]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
+    s.hist.push([t, x, b.c, s.trainingXP, s.cIn, s.cOut]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
     // per-skill XP history for level ETAs
     if (source !== 'training') st.sx = []; else if (g && g.xp) { st.sx = st.sx || []; st.sx.push([t, Object.assign({}, g.xp)]); while (st.sx.length && t - st.sx[0][0] > 10 * 60000) st.sx.shift(); }
     finishReward(t);
@@ -324,7 +324,13 @@
     const r = dh > 0.02 ? dxp / dh : 0; if (r <= 0) return null;
     return { sk, lvl: n.lvl + 1, mins: Math.round(left / r * 60), rate: r };
   }
-  function rate(idx) { const h = st.stats && st.stats.hist; if (!h || h.length < 3 || h[0][idx] == null) return null; const a = h[0], b = h[h.length - 1]; const dt = (b[0] - a[0]) / 3.6e6; return dt > 0.02 && b[idx] != null ? (b[idx] - a[idx]) / dt : null; }
+  const RATE = Object.freeze({ totalXP: 1, netCoins: 2, trainingXP: 3, earnedCoins: 4, spentCoins: 5 });
+  function historyRate(h, key) {
+    const idx = RATE[key]; if (idx == null || !h || h.length < 3) return null;
+    const a = h[0], b = h[h.length - 1], dt = (b[0] - a[0]) / 3.6e6;
+    return dt > 0.02 && Number.isFinite(a[idx]) && Number.isFinite(b[idx]) ? (b[idx] - a[idx]) / dt : null;
+  }
+  function rate(key) { return historyRate(st.stats && st.stats.hist, key); }
   const measured = key => { const e = st.act[key]; return e && /: /.test(key) && e.cleanMs > 180000 ? { xph: e.xp / (e.cleanMs / 3.6e6), cph: e.coins / (e.cleanMs / 3.6e6) } : null; };
 
   // ---------- popups ----------
@@ -532,12 +538,15 @@
     return false;
   }
 
+  // A milestone may look clickable after being claimed. Make at most one attempt per threshold per session.
+  function canTryMilestone(attempts, threshold, pct) { return threshold <= pct && !attempts[threshold]; }
   function dailiesJob() {
     { const r = reach('dailies', 'QUESTS', () => { const d = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Dailies' && b.closest('main')); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
     const d = readDailies(); if (!d) return false;
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { rewardPress(c.btn, 'Claim daily: ' + c.text, 'dailyWindow', c.gems, c.xp); return true; }
-    for (const b of btns(d.m)) { const mm = T(b).match(/^(\d+)% (\d+)$/); if (mm && +mm[1] <= d.pct && !b.disabled && !skipped('ms' + mm[1])) { if (rewardPress(b, `Claim ${mm[1]}% milestone`, 'milestoneWindow', +mm[2])) skipFor('ms' + mm[1], 60000); return true; } }
+    st.milestoneAttempts = st.milestoneAttempts || {};
+    for (const b of btns(d.m)) { const mm = T(b).match(/^(\d+)% (\d+)$/); if (mm && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && canTryMilestone(st.milestoneAttempts, +mm[1], d.pct)) { if (rewardPress(b, `Claim ${mm[1]}% milestone`, 'milestoneWindow', +mm[2])) st.milestoneAttempts[+mm[1]] = now(); return true; } }
     // 4.1.3: finish Today first, then unfinished past days (oldest first), one day at a time
     st.dayDone = st.dayDone || {};
     const viewing = d.days.find(x => x.selected) || d.days.find(x => x.today);
@@ -620,7 +629,7 @@
     if (!/^(Melee|Ranged|Magic|Health|Prayer)$/.test(sk)) {
       const seenN = new Set();
       const rows = skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs }));
-      if (rows.length) { const missing = rows.filter(r => r.state !== 'locked' && !r.xp); if (missing.length) diag('detect-fail', 'Missing XP text: ' + sk, missing.map(r => r.name)); st.survey[sk] = { at: now(), level: st.levels[sk], rows }; st.surveyOk[sk] = now(); delete st.surveyFail[sk]; }
+      if (rows.length) { const missing = rows.filter(r => r.state !== 'locked' && !r.xp); if (missing.length) diag('detect-fail', 'Missing XP text: ' + sk, skillRows().filter(r => missing.some(x => x.name === r.name)).map(r => ({ name: r.name, text: T(r.row).slice(0, 220), lines: lines(r.row).slice(0, 16) }))); st.survey[sk] = { at: now(), level: st.levels[sk], rows }; st.surveyOk[sk] = now(); delete st.surveyFail[sk]; }
       else { st.surveyFail[sk] = 'page opened but no activity rows found'; detectFail(sk, 'no activity rows'); }
     } else st.surveyOk[sk] = now();
     st.surveyIdx++; return true;
@@ -789,7 +798,7 @@
   // Coin and gem purchases are ranked separately; neither currency is ever converted into the other.
   const HORIZON = 72;
   function upgradeList() {
-    const xph = Math.max(5000, rate(4) || 0), br = st.breakdown || {}, tot = Object.values(br).reduce((a, b) => a + b, 0) || 1;
+    const xph = Math.max(5000, rate('trainingXP') || 0), br = st.breakdown || {}, tot = Object.values(br).reduce((a, b) => a + b, 0) || 1;
     const idle = Math.max(0.03, (br.idle || 0) / tot), quest = (br.quest || 0) / tot;
     const share = sk => Math.max(0.05, skillShare(sk));
     const L = [
@@ -974,7 +983,7 @@
     if (handlePopups()) return;
     const claimTop = btn(/^Quest done!/); if (claimTop && /quest|hybrid|gems/.test(S.mode)) { rewardPress(claimTop, 'Claim quest', 'storyWindow'); return; }
     const auto = S.respectAuto && automationActive();
-    if (auto) { st.idleSince = 0; st.task = auto === 'daily' ? "The game's helper is running this quest step (it gathers materials itself) — waiting" : auto === 'queue' ? 'Your Task Queue is running — bot only claims rewards' : 'Weekly Quester is running — bot only claims rewards'; return; }
+    if (auto) { if (page() === 'dailies' && due('observeDaily', 10000)) readDailies(); st.idleSince = 0; st.task = auto === 'daily' ? "The game's helper is running this quest step (it gathers materials itself) — waiting" : auto === 'queue' ? 'Your Task Queue is running — bot only claims rewards' : 'Weekly Quester is running — bot only claims rewards'; return; }
     if (stuckCheck()) return;
 
     // bait
@@ -1028,16 +1037,16 @@
     const s = st.stats || {};
     const rep = {
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
-      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate(1), trainingXpPerHour: rate(4), coinsPerHour: rate(2), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
+      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
-      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp })) },
+      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; unknown and reward windows are excluded from activity rates.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
       currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
       survey2: { result: st.surveyResult, ok: Object.keys(st.surveyOk), failed: st.surveyFail },
       detection: { wiki: wikiPath(), page: page(), openSkill: openSkill(), tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs() },
-      modeStats: Object.fromEntries(Object.entries(st.modeStats).map(([k, v]) => [k, { minutes: +v.minutes.toFixed(1), xpPerHour: v.minutes > 1 ? Math.round(v.xp / (v.minutes / 60)) : null, idlePct: v.minutes ? Math.round(100 * v.idleMinutes / v.minutes) : 0 }])),
+      modeStats: Object.fromEntries(Object.entries(st.modeStats).map(([k, v]) => [k, { minutes: +v.minutes.toFixed(1), xpPerHour: v.minutes > 1 ? Math.round(v.xp / (v.minutes / 60)) : null, trainingXpPerHour: v.minutes > 1 ? Math.round(v.trainingXP / (v.minutes / 60)) : null, idlePct: v.minutes ? Math.round(100 * v.idleMinutes / v.minutes) : 0 }])),
       efficiencyRanking: Object.entries(st.act).filter(([k, v]) => /: /.test(k) && v.cleanMs > 60000).map(([k, v]) => ({ activity: k, minutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: Math.round(v.xp / (v.cleanMs / 3.6e6)) })).sort((a, b) => b.xpPerHour - a.xpPerHour),
       failures: st.diag.filter(d => /fail|watchdog|stuck|timeout|abort|error/.test(d.type)).slice(-60),
       anomalies: st.diag.filter(d => d.type === 'anomaly'), log: st.diag.slice(-250)
@@ -1132,10 +1141,10 @@
       set('qobj', `${src.text} · ${src.done || 0} / ${src.need || '?'}`);
       F('qbar').style.width = pct(src.done, src.need);
     }
-    const s = st.stats || {}, xph = rate(1), cph = rate(2);
+    const s = st.stats || {}, xph = rate('totalXP'), cph = rate('earnedCoins'), net = rate('netCoins');
     const mins = Math.round((now() - st.t0) / 60000);
     set('dur', mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm');
-    const html = `<span>Total XP/h</span><b>${xph == null ? '—' : short(xph)}</b><span>Clean XP/h</span><b>${rate(4) == null ? '—' : short(rate(4))}</b><span>Levels</span><b>+${(s.lv || 0) - (s.lv0 || 0)}</b><span>Gems</span><b>+${short(s.gIn || 0)} / −${short(s.gOut || 0)}</b><span>Coins</span><b>+${short(s.cIn || 0)} / −${short(s.cOut || 0)}</b><span>Coins/h</span><b>${cph == null ? '—' : short(cph)}</b><span>Tracking</span><b>${s.src === 'game' ? 'exact' : 'from screen'}</b>`;
+    const html = `<span>Total XP/h</span><b>${xph == null ? '—' : short(xph)}</b><span>Clean XP/h</span><b>${rate('trainingXP') == null ? '—' : short(rate('trainingXP'))}</b><span>Levels</span><b>+${(s.lv || 0) - (s.lv0 || 0)}</b><span>Gems</span><b>+${short(s.gIn || 0)} / −${short(s.gOut || 0)}</b><span>Coins</span><b>+${short(s.cIn || 0)} / −${short(s.cOut || 0)}</b><span>Earned/h</span><b>${cph == null ? '—' : short(cph)}</b><span>Net coins/h</span><b>${net == null ? '—' : short(net)}</b><span>Tracking</span><b>${s.src === 'game' ? 'exact' : 'from screen'}</b>`;
     const se = F('stats'); if (se.innerHTML !== html) se.innerHTML = html;
     const br = st.breakdown || {}, tot = Object.values(br).reduce((x, y) => x + y, 0);
     const COL = { quest: '#e8b83a', training: '#6fae4f', gathering: '#5b8fd1', navigation: '#8a6d3b', idle: '#8a3b3b' };
