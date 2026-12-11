@@ -1,4 +1,4 @@
-/* DS Bot v4.5.3 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.4 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,11 +6,13 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.3-beta';
+  const VERSION = '4.5.4-beta';
   const KEY = 'dsb_v42_beta_settings';
-  const DEF = { on: true, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
+  const DEF = { on: false, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('dsb_v4_settings') || '{}')); } catch (e) {}
+  // Running permission is session-local: a fresh injection always requires Start.
+  S.on = false;
   function normalizeMode(s) {
     if (s.mode === 'gems') { s.mode = 'hybrid'; s.hybridFocus = 'daily'; s.hybridDaily = true; }
     if (!['hybrid','maxxp','dailies','quest','grind'].includes(s.mode)) s.mode = 'hybrid';
@@ -30,7 +32,7 @@
   normalizeMode(S);
   if(!['balanced','events','unlocks','rewards','training'].includes(S.advisorFocus))S.advisorFocus='balanced';
   for(const k of ['advisorEvents','advisorUnlocks','advisorRewards','advisorTraining'])if(typeof S[k]!=='boolean')S[k]=true;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify({...S,on:false})); } catch (e) {} };
 
   const now = () => Date.now();
   const st = {
@@ -1538,7 +1540,7 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.3 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.4 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
@@ -1602,10 +1604,10 @@
   P.querySelectorAll('[data-i]').forEach(i=>{i.value=S[i.dataset.i];i.addEventListener('change',()=>{S[i.dataset.i]=Math.max(0,num(i.value));i.value=S[i.dataset.i];save();});});
   function update(){
     P.classList.toggle('off',!S.on);P.classList.toggle('min',minimized);set('status',S.on?(eventFocusActive(S)?'Event review':'Running'):'Paused');
-    A('min').textContent=minimized?'DS':'−';A('min').setAttribute('aria-label',minimized?'Expand panel':'Collapse panel');A('pause').textContent=S.on?'Ⅱ':'▶';A('pause').setAttribute('aria-label',S.on?'Pause bot':'Resume bot');if(minimized)return;
+    A('min').textContent=minimized?'DS':'−';A('min').setAttribute('aria-label',minimized?'Expand panel':'Collapse panel');A('pause').textContent=S.on?'Ⅱ':'▶';A('pause').setAttribute('aria-label',S.on?'Pause bot':'Start bot');if(minimized)return;
     const a=activity(),p=(topText().match(/(\d+)%/)||[,0])[1],m=a&&measured(a.key),eta=levelEta(),left=lines(topBar()).find(l=>/ left$/.test(l));
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
-    set('task',!S.on?'Paused':st.task||'Getting ready');set('why',st.why?st.why.text:'No decision recorded');
+    set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text:'No decision recorded');
     const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
     const gear=st.equipment,gearFresh=gear&&now()-gear.at>=0&&now()-gear.at<=120000;
     set('gearStatus',!gearFresh?'No recent equipment observation':gear.conflict?'Conflicting indicators — review in game':gear.count>0?gear.count+' upgrade slot'+(gear.count===1?'':'s')+' reported':gear.items.length?'Upgrade available':gear.count===0?'Zero upgrades reported':'No upgrade indicator observed');
@@ -1670,5 +1672,5 @@
   };
   if (S.wake) setWake(true);
   loadCache(); readSkillLevels();
-  if(!document.getElementById('boot-screen'))sample(); update(); placePanel(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
+  if(!document.getElementById('boot-screen'))sample(); update(); placePanel(); log('Bot ' + VERSION + ' loaded paused' + (gameState() ? '' : ' (stats from screen only)'));
 })();
