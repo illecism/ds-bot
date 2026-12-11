@@ -453,7 +453,7 @@
 
   // ---------- jobs ----------
   function questJob() {
-    { const r = reach('quests', 'QUESTS', () => { const qt = page() === 'dailies' && btns(mainEl()).find(b => b.getAttribute('aria-label') === 'Quests'); if (qt) qt.click(); return !!qt; }); if (r !== true) { if (r === null) st.questsDone = now(); return r === false; } }
+    { const r = reach('quests', 'QUESTS', () => { const qt = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Quests' && b.closest('main')); if (qt) qt.click(); return !!qt; }); if (r !== true) { if (r === null) st.questsDone = now(); return r === false; } }
     const m = mainEl();
     if (/No Active Quest/.test(m.innerText)) {
       const nodes = btns(m).filter(b => !b.disabled && /, (Available|In progress|Active)$/i.test(b.getAttribute('aria-label') || ''));
@@ -484,7 +484,7 @@
   }
 
   function dailiesJob() {
-    { const r = reach('dailies', 'QUESTS', () => { const d = page() === 'quests' && btns(mainEl()).find(b => b.getAttribute('aria-label') === 'Dailies'); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
+    { const r = reach('dailies', 'QUESTS', () => { const d = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Dailies' && b.closest('main')); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
     const d = readDailies(); if (!d) return false;
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { press(c.btn, 'Claimed daily: ' + c.text); return true; }
@@ -533,17 +533,19 @@
     const skills = Object.keys(st.levels).filter(s => !/Pets/.test(s));
     const finish = why => {
       const ok = Object.keys(st.surveyOk), bad = Object.keys(st.surveyFail);
-      st.surveyStart = 0; st.surveyIdx = 0; st.surveyTries = {}; st.surveyResult = { at: now(), ok, failed: Object.assign({}, st.surveyFail), why };
+      st.surveyStart = 0; st.surveyIdx = 0; st.surveyTries = {}; st.surveyUsed = 0; st.surveyLast = 0; st.surveyResult = { at: now(), ok, failed: Object.assign({}, st.surveyFail), why };
       diag('survey', why, { ok, failed: st.surveyFail, rows: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows.filter(r => r.state !== 'locked').length])) });
       if (bad.length || !ok.length) log(`Survey ${why}: ${ok.length} ok, ${bad.length} failed`);
       saveCache(); return false;
     };
-    if (!st.surveyStart) { st.surveyStart = now(); st.surveyIdx = 0; st.surveyTries = {}; }
+    if (!st.surveyStart) { st.surveyStart = now(); st.surveyIdx = 0; st.surveyTries = {}; st.surveyUsed = 0; st.surveyLast = 0; }
+    // the 25 s budget counts only time actually spent surveying (it can pause while the hero is idle)
+    const t = now(); if (st.surveyLast && t - st.surveyLast < 3000) st.surveyUsed += t - st.surveyLast; st.surveyLast = t;
     if (!skills.length) {
-      if (now() - st.surveyStart > 8000) { st.surveyFail['(skill list)'] = 'no skill tiles found on the Skills page'; detectFail('skill list', 'no skill tiles found'); return finish('failed'); }
+      if (st.surveyUsed > 8000) { st.surveyFail['(skill list)'] = 'no skill tiles found on the Skills page'; detectFail('skill list', 'no skill tiles found'); return finish('failed'); }
       st.navAt = now(); nav('SKILLS'); return true;
     }
-    if (now() - st.surveyStart > 25000) { const sk = skills[st.surveyIdx]; if (sk) st.surveyFail[sk] = 'timed out'; return finish('timed out after 25 s'); }
+    if (st.surveyUsed > 25000) { const sk = skills[st.surveyIdx]; if (sk) st.surveyFail[sk] = 'timed out'; return finish('timed out after 25 s'); }
     if (st.surveyIdx >= skills.length) return finish('done');
     const sk = skills[st.surveyIdx];
     if (!same(openSkill(), sk)) {
