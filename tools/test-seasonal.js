@@ -1,0 +1,12 @@
+const fs=require('node:fs');const s=fs.readFileSync('src/dsbot-v4.js','utf8');const snippet=s.slice(s.indexOf('  const EVENT_REFERENCE_BUILD='),s.indexOf('  function readSeasonal('));
+const {eventKind,eventDuration,seasonalPageSnapshot,recipeReadiness,bakeProgress,BAKE_RECIPES}=new Function(snippet+';return {eventKind,eventDuration,seasonalPageSnapshot,recipeReadiness,bakeProgress,BAKE_RECIPES}')();
+let n=0;function eq(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify({a,b}));n++}
+eq(eventKind('The Winter Bake-Off'),'bakeoff');eq(eventKind('🎄 Bake-Off'),'bakeoff');eq(eventKind('🌪️ Apprenticeship'),'apprenticeship');eq(eventKind('Future festival'),'unknown');
+eq(eventDuration('5d 13h'),{ms:478800000,precision:3600000});eq(eventDuration('1 day, 2 hours'),{ms:93600000,precision:3600000});eq(eventDuration('13h 2m'),{ms:46920000,precision:60000});eq(eventDuration('13h 2h'),null);eq(eventDuration('next week'),null);eq(eventDuration('5d garbage'),null);
+const a=seasonalPageSnapshot('Elemental Apprenticeship\nyour apprenticeship ends in 6d 8h\nAir Circle\n0/10 quests\nFire Circle\nLocked\nStorm Circle\nLocked\nCatch 150 Raw Shrimp\n12 / 150','apprenticeship',1000);
+eq(a.clock.estimateAt,1000+6*86400000+8*3600000);eq(a.circles.length,3);eq(a.circles[1].locked,true);eq(a.objectives,[{text:'Catch 150 Raw Shrimp',done:12,total:150}]);
+eq(seasonalPageSnapshot('Catch 150 Raw Shrimp 12 / 150','apprenticeship',0).objectives,[{text:'Catch 150 Raw Shrimp',done:12,total:150}]);eq(seasonalPageSnapshot('Ends in 1d\nEnds in 2d','bakeoff',0).clock,null);eq(seasonalPageSnapshot('5d 13h left','bakeoff',0).clock.estimateAt,478800000);
+const y=BAKE_RECIPES[0],p=BAKE_RECIPES[1];eq(recipeReadiness(y,44,{'Frost Egg':5}).batches,2);eq(recipeReadiness(y,44,{'Frost Egg':0}).status,'needs ingredients');eq(recipeReadiness(y,44,{}).status,'stock unknown');eq(recipeReadiness(p,29,{'Frost Egg':5,'Winter Plum':6}).status,'level locked');eq(recipeReadiness(p,44,{'Frost Egg':5,'Winter Plum':6}).batches,3);eq(recipeReadiness(y,null,{'Frost Egg':2}).status,'level unknown');
+eq(bakeProgress({eventId:'other'},'2.154.0'),null);eq(bakeProgress({eventId:'winter_bakeoff_2026_12',contributed:0},'2.154.0').qualified,false);eq(bakeProgress({eventId:'winter_bakeoff_2026_12',contributed:1},'2.154.0').pointsRemaining,49);eq(bakeProgress({eventId:'winter_bakeoff_2026_12',contributed:1},'2.155.0').qualified,null);eq(bakeProgress({eventId:'winter_bakeoff_2026_12',contributed:15000},'2.154.0').nextTier,null);
+
+console.log(n+' seasonal cases passed');

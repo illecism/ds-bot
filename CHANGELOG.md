@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.3.0-beta (2026-12-11)
+- Separate seasonal observations, approximate personal/community timers, recipe requirements, qualification and circle/objective progress.
+- Build-gated reference values and bounded discovery of unclassified tabs.
+- Read-only event companion; no new gameplay actions.
+
 ## 4.2.5-beta (2026-12-11)
 - Separate clean training rates from wall-time rates; account for paused and suspended time.
 - Accept compact XP labels and export row marker evidence.
