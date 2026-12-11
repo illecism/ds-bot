@@ -4,6 +4,7 @@ Loaders are pinned to the exact commit of each release, so a bookmark always loa
 
 | Version | Commit | Build |
 |---|---|---|
+| 4.2.3 | 1358a259cce37eb4683b5bddc2db4ea824a1c07e | dist/v4.2.3/dsbot.min.js (beta; weekly board adapter, phone QA pending) |
 | 4.2.2 | 9e4627fbd1a3fff493ce071d0398ad4fe4f3839d | dist/v4.2.2/dsbot.min.js (beta; milestone detection, phone QA pending) |
 | 4.2.1 | 2b420618c646d0505ab9384956f510344432b376 | dist/v4.2.1/dsbot.min.js (beta; movable panel, phone QA pending) |
 | 4.2.0 | bc396ed0ba617562b9ca5d9ea060665b0e6ba9a8 | dist/v4.2.0/dsbot.min.js (beta; mobile redesign, phone QA pending) |
