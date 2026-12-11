@@ -1,4 +1,4 @@
-/* DS Bot v4.1 (experimental) — DragonScape Idle progression optimizer.
+/* DS Bot v4.1.1 (hotfix) — DragonScape Idle progression optimizer.
    Modes: Hybrid, Max XP, Gem Farming, Quest, Gold Farming, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.1.0-exp';
+  const VERSION = '4.1.1-exp';
   const KEY = 'dsb_v4_settings';
   const DEF = { on: true, mode: 'hybrid', gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -20,7 +20,10 @@
     objective: null,
     qinfo: null, daily: null, events: {}, survey: {}, levels: {}, act: {},
     conf: null, confSeen: 0, popupSeen: {}, stuck: { sig: '', since: now(), tries: 0, last: 0 },
-    stats: null, goal: null, pendingPage: null, buyAt: 0, shopTry: null, needBait: 0, baitBought: 0
+    stats: null, goal: null, pendingPage: null, buyAt: 0, shopTry: null, needBait: 0, baitBought: 0,
+    // 4.1.1
+    surveyIdx: 0, surveyStart: 0, surveyTries: {}, surveyOk: {}, surveyFail: {}, surveyResult: null, failCount: {}, reach: {}, hk: null, hkStart: 0, hkDone: {},
+    idleSince: 0, rescueIdx: 0, rescueAt: 0, rescueLogged: null, verified: [], breakdown: {}, modeStats: {}, decisions: [], why: null, grindMiss: {}
   };
 
   // ---------- DOM helpers (defensive) ----------
@@ -46,10 +49,25 @@
     if (b) { b.click(); navFail[name] = 0; return true; }
     const more = btns().find(b => T(b).toUpperCase() === 'MORE' && !b.closest('main')); if (more) more.click();
     navFail[name] = (navFail[name] || 0) + 1;
-    if (navFail[name] > 5) { skipFor('nav:' + name, 30 * 60000); navFail[name] = 0; diag('nav', 'cannot find tab', name); }
+    if (navFail[name] > 5) { skipFor('nav:' + name, 10 * 60000); navFail[name] = 0; diag('nav-fail', 'cannot find tab ' + name + ' — skipping it for 10 min', { tabs: navTabs() }); }
     return false;
   };
   const canNav = name => !skipped('nav:' + name);
+  const navTabs = () => btns().filter(b => !b.closest('main') && /^[A-Z ]{3,12}$/.test(T(b).toUpperCase()) && T(b).length < 13).map(b => T(b));
+  // 4.1.1: open a page with a bounded number of tries. true = on the page, false = still navigating, null = gave up (logged)
+  function reach(pg, tab, extra) {
+    if (page() === pg) { delete st.reach[pg]; return true; }
+    if (skipped('page:' + pg)) return null;
+    const r = st.reach[pg] || (st.reach[pg] = { n: 0, t: now() });
+    if (now() - r.t > 60000) { r.n = 0; r.t = now(); }
+    if (++r.n > 10) {
+      diag('nav-fail', `could not open the ${pg} page after 10 tries — skipping it for 5 min`, { page: page(), wiki: wikiPath(), tabs: navTabs() });
+      log(`Can't open ${pg} — skipping it for 5 min`); skipFor('page:' + pg, 300000); r.n = 0; return null;
+    }
+    st.navAt = now();
+    if (!(extra && extra())) nav(tab);
+    return false;
+  }
   // overlays = visible fixed layers that are not the top bar, bottom nav or our panel
   const overlays = () => [...document.querySelectorAll('.fixed')].filter(f => vis(f) && f !== topBar() && !/bottom-0/.test(f.className) && !f.closest('#dsb4') && btns(f).length);
   const overlay = re => overlays().find(f => re.test(f.innerText || ''));
@@ -60,6 +78,7 @@
   const skipped = k => (st.skip[k] || 0) > now();             // FIX: compare expiry, not existence
   const skipFor = (k, ms) => { st.skip[k] = now() + ms; };
   const singular = s => s.toLowerCase().replace(/(ies)$/, 'y').replace(/(ches|shes|xes)$/, m => m.slice(0, -2)).replace(/([^s])s$/, '$1');
+  const nice = s => String(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const words = s => singular(s).replace(/[^a-z ]/g, ' ').split(' ').filter(w => w.length > 2);
 
   // ---------- read-only game state (React memory) ----------
@@ -103,31 +122,62 @@
     if (/Search the Shop|Permanent upgrades/.test(t)) return 'shop';
     if (/Featured event/.test(t)) return 'events';
     if (btns(m).some(b => T(b) === 'Contact support') || (btns(m).some(b => T(b) === 'News') && btns(m).some(b => T(b) === 'Inbox'))) return 'news';
+    if (/Targets/.test(t) && /Dungeons/.test(t) && !skillHeader()) return 'combat';
     if (openSkill()) return 'skill';
-    if (/Targets/.test(t) && /Dungeons/.test(t)) return 'combat';
     return 'other';
   }
-  // FIX 4.1: an event badge (e.g. "+25% Mining Speed") can sit between "Lv. N" and "XP to N" in the header
-  const HEAD = /^([A-Z][A-Za-z' ]+)\n\s*Lv\. (\d+)\n(?:[^\n]*\n){0,4}?[^\n]*?([\d,]+) XP to (\d+)/;
+  // header text: "Mining / Lv. 9 / (event badge lines) / 1,204 XP to 10"; case-insensitive (phones show small caps)
+  const HEAD = /^([A-Za-z][A-Za-z' ]+)\n\s*Lvl?\.? ?(\d+)\n(?:[^\n]*\n){0,5}?[^\n]*?([\d,]+) XP to (\d+)/i;
   function skillHeader() {
     const m = mainEl(); if (!m) return null;
-    for (const e of m.querySelectorAll('*')) { if (e.children.length > 14) continue; const t = e.innerText || ''; if (t.length > 400) continue; const h = t.match(HEAD); if (h) return { name: h[1].trim(), lvl: +h[2], toNext: num(h[3]), next: +h[4] }; }
+    for (const e of m.querySelectorAll('*')) { if (e.children.length > 16) continue; const t = e.innerText || ''; if (t.length > 500 || !/XP to/i.test(t)) continue; const h = t.match(HEAD); if (h) return { name: nice(h[1].trim()), lvl: +h[2], toNext: num(h[3]), next: +h[4] }; }
     return null;
   }
-  function openSkill() { const h = skillHeader(); return h ? h.name : ''; }
+  // 4.1.1: the top bar's Wiki link names the open page (…/skills/woodcutting) on phones and desktop alike
+  function wikiPath() { const a = [...document.querySelectorAll('a[href*="wiki.dragonscapeidle.com/"]')].find(vis); return a ? a.href.replace(/^.*wiki\.dragonscapeidle\.com\//, '') : ''; }
+  const same = (a, b) => !!a && !!b && a.toLowerCase().replace(/[^a-z]/g, '') === b.toLowerCase().replace(/[^a-z]/g, '');
+  function openSkill() {
+    const w = (wikiPath().match(/^skills\/([a-z-]+)/) || [])[1];
+    if (w && w !== 'combat') { const t = skillTiles().find(t => same(t.name, w)); return t ? t.name : nice(w.replace(/-/g, ' ')); }
+    const h = skillHeader(); return h ? h.name : '';
+  }
+  // 4.1.1 ROOT CAUSE FIX: skill tiles come in two layouts.
+  //   large tiles:  aria-label "Mining, Lv. 12"
+  //   "Smaller icons" (phones): aria-label "Mining", title "Mining · Lv. 12"
+  // 4.1.0 (and V3) only knew the first, so on phones no tile was ever found.
+  function skillTiles() {
+    const out = [];
+    for (const b of document.querySelectorAll('button')) {
+      if (b.closest('#dsb4')) continue;
+      const a = b.getAttribute('aria-label') || '', ti = b.title || '';
+      const m = a.match(/^([A-Za-z' ]+), Lv\. (\d+)$/) || ti.match(/^([A-Za-z' ]+) · Lv\. (\d+)$/);
+      if (m) { if (!out.some(o => o.name === m[1])) out.push({ name: m[1], lvl: +m[2], b }); continue; }
+      if (/\bskill-tile\b/.test(b.className) && /^[A-Za-z' ]+$/.test(a)) { const n = num(T(b)); if (n && !out.some(o => o.name === a)) out.push({ name: a, lvl: n, b }); }
+    }
+    return out;
+  }
   function goSkill(name) {
-    const b = btns().find(b => (b.getAttribute('aria-label') || '').toLowerCase().startsWith(name.toLowerCase() + ','));
-    if (b) { b.click(); return true; }
-    nav('SKILLS'); return false;
+    const t = skillTiles().find(t => same(t.name, name));
+    if (t) { t.b.click(); st.navAt = now(); return true; }
+    // not on a page with skill tiles: open the Skills tab (bounded, logged)
+    const r = st.reach['tile:' + name] || (st.reach['tile:' + name] = { n: 0, t: now() });
+    if (now() - r.t > 60000) { r.n = 0; r.t = now(); }
+    if (++r.n === 6) { detectFail(name, 'no skill tile with this name (locked, or layout not recognised)'); skipFor('skill:' + name, 5 * 60000); }
+    st.navAt = now(); nav('SKILLS'); return false;
+  }
+  // log why something could not be recognised (goes into the export so detection can be fixed from real phones)
+  function detectFail(want, why) {
+    const key = want + ':' + why; st.failCount[key] = (st.failCount[key] || 0) + 1;
+    if (st.failCount[key] <= 3) diag('detect-fail', `${want}: ${why}`, { wiki: wikiPath(), header: (skillHeader() || {}).name || null, tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs(), main: ((mainEl() || {}).innerText || '').slice(0, 160) });
   }
   // current level of a skill: from its page header ("Mining / Lv. 12") or the skill list labels
   function skillLevel(sk) {
     readSkillLevels();
-    const h = skillHeader(); if (h && h.name === sk) { st.levels[sk] = h.lvl; noteToNext(h); }
+    const h = skillHeader(); if (h && same(h.name, sk)) { st.levels[sk] = h.lvl; noteToNext(h); }
     return st.levels[sk] != null ? st.levels[sk] : null;
   }
   function readSkillLevels() {
-    for (const b of btns()) { const m = (b.getAttribute('aria-label') || '').match(/^([A-Za-z]+), Lv\. (\d+)$/); if (m) st.levels[m[1]] = +m[2]; }
+    for (const t of skillTiles()) st.levels[t.name] = t.lvl;
   }
 
   // current activity from the top bar, e.g. "FISHING: RAW PILCHARD"
@@ -181,7 +231,6 @@
   function diag(type, msg, data) { st.diag.push({ t: new Date().toISOString(), type, msg, data: data || null, act: (activity() || {}).key || null, page: page() }); if (st.diag.length > 400) st.diag.splice(0, st.diag.length - 400); }
 
   // ---------- stats ----------
-  const nice = s => String(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const SKEY = { Health: 'hitpoints', Spellcrafting: 'runecrafting' };
   const skillKey = sk => SKEY[sk] || sk.toLowerCase();
   function balances() { // FIX 4.1: exact numbers from game memory when readable; never count a failed read as spending
@@ -190,7 +239,7 @@
   }
   function category() {
     if (S.respectAuto && automationActive()) return 'quest';
-    if (isIdle()) return 'idle';
+    if (isIdle()) return now() - (st.navAt || 0) < 5000 ? 'navigation' : 'idle';
     if (st.gstack.length) return 'gathering';
     if (st.train) return 'training';
     if (st.objective && /quest|daily/.test(st.objective.src)) return 'quest';
@@ -204,9 +253,15 @@
     const s = st.stats, dt = t - (s.lt || t);
     if (b.c > s.lc) s.cIn += b.c - s.lc; else if (b.c < s.lc) s.cOut += s.lc - b.c;
     if (b.g > s.lg) s.gIn += b.g - s.lg; else if (b.g < s.lg) s.gOut += s.lg - b.g;
-    if (x != null && s.lx != null && x > s.lx && a) { const e = st.act[a.key] || (st.act[a.key] = { xp: 0, coins: 0, ms: 0 }); e.xp += x - s.lx; }
-    if (a) { const e = st.act[a.key] || (st.act[a.key] = { xp: 0, coins: 0, ms: 0 }); e.ms += dt; if (b.c > s.lc) e.coins += b.c - s.lc; }
-    if (dt > 0 && dt < 120000 && S.on) { const k = category(); st.breakdown[k] = (st.breakdown[k] || 0) + dt; }
+    // 4.1.1: every second lands in exactly one bucket, so activities add up to the whole session
+    const key = a ? a.key : isIdle() ? (now() - (st.navAt || 0) < 5000 ? 'NAVIGATION' : 'IDLE') : 'OTHER';
+    if (dt > 0 && dt < 120000) {
+      const e = st.act[key] || (st.act[key] = { xp: 0, coins: 0, ms: 0 }); e.ms += dt;
+      if (x != null && s.lx != null && x > s.lx) e.xp += x - s.lx; if (b.c > s.lc) e.coins += b.c - s.lc;
+      if (S.on) { const k = category(); st.breakdown[k] = (st.breakdown[k] || 0) + dt; }
+      const ms = st.modeStats[S.mode] || (st.modeStats[S.mode] = { minutes: 0, xp: 0, idleMinutes: 0 });
+      ms.minutes += dt / 60000; if (x != null && s.lx != null && x > s.lx) ms.xp += x - s.lx; if (isIdle()) ms.idleMinutes += dt / 60000;
+    }
     s.lc = b.c; s.lg = b.g; s.src = b.src; if (x != null) s.lx = x; s.lt = t; s.lv = lv;
     s.hist.push([t, x, b.c]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
     // per-skill XP history for level ETAs
@@ -225,7 +280,7 @@
     return { sk, lvl: n.lvl + 1, mins: Math.round(left / r * 60), rate: r };
   }
   function rate(idx) { const h = st.stats && st.stats.hist; if (!h || h.length < 3 || h[0][idx] == null) return null; const a = h[0], b = h[h.length - 1]; const dt = (b[0] - a[0]) / 3.6e6; return dt > 0.02 ? (b[idx] - a[idx]) / dt : null; }
-  const measured = key => { const e = st.act[key]; return e && e.ms > 180000 ? { xph: e.xp / (e.ms / 3.6e6), cph: e.coins / (e.ms / 3.6e6) } : null; };
+  const measured = key => { const e = st.act[key]; return e && /: /.test(key) && e.ms > 180000 ? { xph: e.xp / (e.ms / 3.6e6), cph: e.coins / (e.ms / 3.6e6) } : null; };
 
   // ---------- popups ----------
   const SAFE_CLOSE = /Keep your progress safe|^Unlocked at total level|New tab:|New skill unlocked|Quest Complete|Rare find|Level up|announcement|Sanctum opens/i;
@@ -398,7 +453,7 @@
 
   // ---------- jobs ----------
   function questJob() {
-    if (page() !== 'quests') { if (due('navq', 4000)) { const qt = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Quests'); if (qt && page() === 'dailies') qt.click(); else nav('QUESTS'); } return true; }
+    { const r = reach('quests', 'QUESTS', () => { const qt = page() === 'dailies' && btns(mainEl()).find(b => b.getAttribute('aria-label') === 'Quests'); if (qt) qt.click(); return !!qt; }); if (r !== true) { if (r === null) st.questsDone = now(); return r === false; } }
     const m = mainEl();
     if (/No Active Quest/.test(m.innerText)) {
       const nodes = btns(m).filter(b => !b.disabled && /, (Available|In progress|Active)$/i.test(b.getAttribute('aria-label') || ''));
@@ -429,10 +484,7 @@
   }
 
   function dailiesJob() {
-    if (page() !== 'dailies') {
-      if (page() === 'quests' || page() === 'dailies') { const d = btns(mainEl()).find(b => b.getAttribute('aria-label') === 'Dailies'); if (d) { d.click(); return true; } }
-      if (due('navd', 4000)) nav('QUESTS'); return true;
-    }
+    { const r = reach('dailies', 'QUESTS', () => { const d = page() === 'quests' && btns(mainEl()).find(b => b.getAttribute('aria-label') === 'Dailies'); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
     const d = readDailies(); if (!d) return false;
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { press(c.btn, 'Claimed daily: ' + c.text); return true; }
@@ -455,7 +507,7 @@
 
   function newsJob() {
     if (!S.earnGems) return false;
-    if (page() !== 'news') { nav('NEWS'); return true; }
+    { const r = reach('news', 'NEWS'); if (r !== true) return r === false; }
     const m = mainEl();
     if (!st.newsTabbed) { st.newsTabbed = true; const nt = btns(m).find(b => T(b) === 'News'); if (nt) { nt.click(); return true; } }
     const claim = btns(m).find(b => !b.disabled && T(b) === 'Claim'); if (claim) { press(claim, 'Claimed news reward'); st.allNews = false; return true; }
@@ -465,7 +517,7 @@
     st.newsTabbed = st.allNews = false; return false;
   }
   function eventsJob() {
-    if (page() !== 'events') { nav('EVENTS'); return true; }
+    { const r = reach('events', 'EVENTS'); if (r !== true) return r === false; }
     const t = (mainEl().innerText || '').split('This week')[0];
     const ev = {};
     for (const m of t.matchAll(/([+-]\d+)% (\w+) (Speed|XP)/g)) { const k = m[2]; ev[k] = ev[k] || { speed: 0, xp: 0 }; ev[k][m[3].toLowerCase()] += +m[1] / 100; }
@@ -473,36 +525,64 @@
   }
   const eventMult = skill => { const e = st.events[skill]; return e ? (1 + (e.xp || 0)) / Math.max(0.2, 1 - (e.speed || 0)) : 1; };
 
-  // visit each skill page once and note the best rows (XP per action and timer)
-  // FIX 4.1: each skill gets 4 tries and the whole survey 2 minutes, so it can never loop forever
+  // visit each skill page once and note its rows (XP per action and timer).
+  // 4.1.1: 25-second budget, 3 tries per skill, every failure recorded with its reason. Results kept 6 h (also
+  // across reloads). The survey never blocks progress: it runs while the hero is busy, or once when Max XP has nothing to go on.
   function surveyJob() {
     readSkillLevels();
     const skills = Object.keys(st.levels).filter(s => !/Pets/.test(s));
-    if (!skills.length) { if (!nav('SKILLS') && ++st.surveyMiss > 6) { st.surveyMiss = 0; return false; } st.surveyMiss = st.surveyMiss || 1; return true; }
-    if (!st.surveyStart) st.surveyStart = now();
-    st.surveyIdx = st.surveyIdx || 0;
-    const done = () => { st.surveyIdx = 0; st.surveyStart = 0; st.surveyTries = {}; diag('survey', 'done', Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows.filter(r => r.state !== 'locked').map(r => `${r.name} ${r.xp}xp/${r.secs}s ${r.state}`)]))); return false; };
-    if (now() - st.surveyStart > 120000) { diag('survey', 'timed out at ' + skills[st.surveyIdx]); return done(); }
-    if (st.surveyIdx >= skills.length) return done();
+    const finish = why => {
+      const ok = Object.keys(st.surveyOk), bad = Object.keys(st.surveyFail);
+      st.surveyStart = 0; st.surveyIdx = 0; st.surveyTries = {}; st.surveyResult = { at: now(), ok, failed: Object.assign({}, st.surveyFail), why };
+      diag('survey', why, { ok, failed: st.surveyFail, rows: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows.filter(r => r.state !== 'locked').length])) });
+      if (bad.length || !ok.length) log(`Survey ${why}: ${ok.length} ok, ${bad.length} failed`);
+      saveCache(); return false;
+    };
+    if (!st.surveyStart) { st.surveyStart = now(); st.surveyIdx = 0; st.surveyTries = {}; }
+    if (!skills.length) {
+      if (now() - st.surveyStart > 8000) { st.surveyFail['(skill list)'] = 'no skill tiles found on the Skills page'; detectFail('skill list', 'no skill tiles found'); return finish('failed'); }
+      st.navAt = now(); nav('SKILLS'); return true;
+    }
+    if (now() - st.surveyStart > 25000) { const sk = skills[st.surveyIdx]; if (sk) st.surveyFail[sk] = 'timed out'; return finish('timed out after 25 s'); }
+    if (st.surveyIdx >= skills.length) return finish('done');
     const sk = skills[st.surveyIdx];
-    const h = skillHeader();
-    if (!h || h.name !== sk) {
-      st.surveyTries = st.surveyTries || {}; st.surveyTries[sk] = (st.surveyTries[sk] || 0) + 1;
-      if (st.surveyTries[sk] > 4) { diag('survey', 'could not open ' + sk); st.surveyIdx++; return true; }
+    if (!same(openSkill(), sk)) {
+      st.surveyTries[sk] = (st.surveyTries[sk] || 0) + 1;
+      if (st.surveyTries[sk] > 3) { st.surveyFail[sk] = `page did not open (wiki: ${wikiPath() || 'none'}, header: ${(skillHeader() || {}).name || 'none'})`; detectFail(sk, 'survey could not open its page'); st.surveyIdx++; return true; }
       goSkill(sk); return true;
     }
-    st.levels[sk] = h.lvl; noteToNext(h);
+    const h = skillHeader(); if (h) { st.levels[sk] = h.lvl; noteToNext(h); }
     if (!/^(Melee|Ranged|Magic|Health|Prayer)$/.test(sk)) {
       const seenN = new Set();
-      st.survey[sk] = { at: now(), rows: skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs })) };
-    }
+      const rows = skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs }));
+      if (rows.length) { st.survey[sk] = { at: now(), rows }; st.surveyOk[sk] = now(); delete st.surveyFail[sk]; }
+      else { st.surveyFail[sk] = 'page opened but no activity rows found'; detectFail(sk, 'no activity rows'); }
+    } else st.surveyOk[sk] = now();
     st.surveyIdx++; return true;
+  }
+  const surveyLabel = () => { const n = Object.keys(st.levels).length; return `Surveying skills (${n ? Math.min(n, (st.surveyIdx || 0) + 1) + '/' + n : 'opening Skills'})`; };
+
+  // ---------- cache (kept across reloads, 6 h) ----------
+  const CKEY = 'dsb_v4_cache';
+  function topVerified() {
+    const mine = Object.entries(st.act).filter(([k, v]) => /: /.test(k) && v.xp > 0 && v.ms > 60000).map(([k, v]) => ({ key: k, xph: Math.round(v.xp / (v.ms / 3.6e6)) }));
+    return mine.concat(st.verified || []).filter((v, i, a) => a.findIndex(x => x.key === v.key) === i).sort((a, b) => b.xph - a.xph).slice(0, 8);
+  }
+  function saveCache() { try { localStorage.setItem(CKEY, JSON.stringify({ v: 1, at: now(), survey: st.survey, combat: st.combat, food: st.food, surveyOk: st.surveyOk, verified: topVerified() })); } catch (e) {} }
+  function loadCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(CKEY) || '{}'); if (c.v !== 1) return;
+      st.verified = c.verified || [];
+      if (now() - (c.at || 0) > 6 * 3600000) return;
+      st.survey = c.survey || {}; st.surveyOk = c.surveyOk || {}; if (c.combat) { st.combat = c.combat; st.food = c.food || 0; }
+      if (Object.keys(st.survey).length) st.surveyResult = { at: c.at, ok: Object.keys(st.surveyOk), failed: {}, why: 'from cache' };
+      diag('cache', 'loaded', { survey: Object.keys(st.survey), verified: st.verified.map(v => v.key) });
+    } catch (e) {}
   }
 
   // combat targets: the game shows its own XP/h and food/h per monster
   function combatSurveyJob() {
-    if (page() !== 'combat') { if (!nav('COMBAT') && ++st.combatMiss > 6) { st.combatMiss = 0; return false; } return true; }
-    st.combatMiss = 0;
+    { const r = reach('combat', 'COMBAT'); if (r !== true) return r === false; }
     const m = mainEl(), tl = totalLvl();
     const areas = btns(m).filter(b => /Lvl \d+.\d+ .*total level ([\d,]+)/.test(T(b)));
     st.combatOpened = st.combatOpened || {};
@@ -527,7 +607,7 @@
   }
   function runCombat(c, why) {
     if (runningItem(c.name)) return false;
-    if (page() !== 'combat') { nav('COMBAT'); return true; }
+    { const r = reach('combat', 'COMBAT'); if (r !== true) return r === false; }
     const m = mainEl();
     const f = btns(m).find(b => /^Fight$/.test(T(b)) && (() => { let r = b.parentElement; while (r && !/Lvl \d+/.test(T(r))) r = r.parentElement; return r && T(r).startsWith(c.name + ' Lvl'); })());
     if (f) { press(f, `${why}: fight ${c.name} (~${Math.round(c.score).toLocaleString()} XP/h)`); st.choiceAt = now(); st.objective = null; return true; }
@@ -576,7 +656,14 @@
     return false;
   }
   function maxXpJob() {
-    const c = bestXpChoice(); if (!c) { st.task = 'Waiting for skill survey'; st.timers.survey = 0; return false; }
+    const c = bestXpChoice();
+    if (!c) {
+      // no rates yet: survey once now (25 s max), then fall back to grinding instead of waiting
+      if (st.surveyStart || !st.surveyResult || now() - st.surveyResult.at > 10 * 60000) { st.task = surveyLabel(); if (surveyJob()) return true; }
+      const sk = bestGatherSkill();
+      st.task = `No XP rates yet — grinding ${sk}`; decide(`Max XP has no surveyed activities (${st.surveyResult ? st.surveyResult.why : 'no survey'}); grinding ${sk} until rates are known`);
+      return grindJob(sk);
+    }
     const a = activity(); const curKey = a && a.key; const cur = curKey && measured(curKey);
     // hysteresis: only switch when the new pick is clearly better (15%) or we are idle
     if (!isIdle() && a && cur && cur.xph >= c.score / 1.15) return false;
@@ -594,13 +681,28 @@
     st.task = bestMeasured && bestMeasured.cph > 0 ? `Gold: best measured ${bestMeasured.k} (${Math.round(bestMeasured.cph).toLocaleString()}/h)` : 'Gold: no coin source measured yet — using Max XP';
     return maxXpJob();
   }
+  const bestGatherSkill = () => { readSkillLevels(); return ['Woodcutting', 'Mining', 'Fishing'].filter(s => st.levels[s] != null && !skipped('skill:' + s)).sort((a, b) => st.levels[b] - st.levels[a])[0] || 'Woodcutting'; };
+  // 4.1.1: open the skill (bounded), then start its "Best now" row, else its best startable row
   function grindJob(skill) {
     if (!skill) { st.task = 'Open a skill, tap Grind this skill'; return false; }
-    if (openSkill() !== skill) { if (isIdle() || due('grindvisit', 60000)) goSkill(skill); return isIdle(); }
+    if (skipped('skill:' + skill)) return false;
+    const a = activity();
+    if (!same(openSkill(), skill)) {
+      if (a && same(a.skill, skill)) return false;                       // already training it
+      if (!isIdle() && !due('grindvisit:' + skill, 20000)) return false;
+      const n = st.grindMiss[skill] = (st.grindMiss[skill] || 0) + 1;
+      if (n > 8) { st.grindMiss[skill] = 0; detectFail(skill, 'could not open the skill page to train it'); log(`Can't open ${skill} — skipping it for 5 min`); skipFor('skill:' + skill, 5 * 60000); return false; }
+      goSkill(skill); return true;
+    }
+    st.grindMiss[skill] = 0;
     const rows = skillRows();
-    const g = rows.find(r => r.state === 'getit' && !skipped('tool:' + r.name)); if (g && S.spendCoins) { skipFor('tool:' + g.name, 600000); press(g.btn, 'Getting a tool for ' + g.name); return true; }
-    const best = rows.find(r => r.best); if (best && best.state === 'start' && !runningItem(best.name)) { press(best.btn, 'Grinding ' + best.name); return true; }
-    return false;
+    if (!rows.length) { detectFail(skill, 'skill page has no activity rows'); return false; }
+    if (rows.some(r => r.state === 'running')) return false;
+    const g = rows.find(r => r.state === 'getit' && !skipped('tool:' + r.name)); if (g && S.spendCoins && g.best) { skipFor('tool:' + g.name, 600000); press(g.btn, 'Getting a tool for ' + g.name); return true; }
+    const startable = rows.filter(r => r.state === 'start' && !r.noInput);
+    const pick = startable.find(r => r.best) || startable.sort((x, y) => (y.xp / (y.secs || 9)) - (x.xp / (x.secs || 9)))[0];
+    if (pick && !runningItem(pick.name)) { press(pick.btn, `Grinding ${skill}: ${pick.name}`); st.choiceAt = now(); return true; }
+    detectFail(skill, 'no startable activity on the skill page'); return false;
   }
 
   // ---------- shop: purchases ranked by benefit ----------
@@ -638,7 +740,7 @@
     return L;
   }
   function shopJob() {
-    if (page() !== 'shop') { nav('SHOP'); return true; }
+    { const r = reach('shop', 'SHOP'); if (r !== true) return r === false; }
     const m = mainEl();
     const free = btn(/^Free$/, m); if (free) { st.buyAt = now(); press(free, 'Claiming free upgrade'); return true; }
     // daily gem claim (Shop → Daily, appears at total level 200)
@@ -673,24 +775,98 @@
       }
       if (!st.goal || cur === 'coins') st.goal = { name: best.name, price: best.cost + (cur === 'coins' ? S.coinReserve : S.gemReserve), cur };
     }
-    if (st.goal) diag('shop', 'saving for', { goal: st.goal, ranking: st.shopWhy });
+    const gk = st.goal ? st.goal.name + st.goal.cur : '';
+    if (gk !== st.goalKey) { st.goalKey = gk; if (st.goal) diag('shop', 'saving for', { goal: st.goal, ranking: st.shopWhy }); }
     return false;
   }
 
-  // ---------- stuck detection & recovery ----------
+  // ---------- stuck while busy (no progress at all for 3 min) ----------
+  // 4.1.1: idle is handled by the watchdog; this never wipes timers (that caused the shop/survey loops)
   function stuckCheck() {
-    const a = activity(), sig = [a && a.key, coins(), gems(), xpTotal(), (topText().match(/(\d+)%/) || [])[1], page()].join('|');
+    if (isIdle()) { st.stuck.since = now(); return false; }
+    const a = activity(), sig = [a && a.key, coins(), gems(), xpTotal(), (topText().match(/(\d+)%/) || [])[1]].join('|');
     if (sig !== st.stuck.sig) { st.stuck.sig = sig; st.stuck.since = now(); return false; }
-    const limit = isIdle() ? 45000 : 180000;
-    if (now() - st.stuck.since < limit) return false;
+    if (now() - st.stuck.since < 180000) return false;
     st.stuck.since = now(); st.stuck.tries = now() - st.stuck.last < 15 * 60000 ? st.stuck.tries + 1 : 1; st.stuck.last = now();
-    diag('stuck', 'no progress', { idle: isIdle(), tries: st.stuck.tries, gstack: st.gstack.map(g => g.item), objective: st.objective && st.objective.text });
-    if (st.stuck.tries >= 4) { S.on = false; save(); log('Stuck 4 times in 15 min — paused. Export the log and send it.'); return true; }
-    st.gstack = []; st.objective = null; st.train = null; st.timers = {}; st.surveying = st.combatSurveying = st.inShop = st.inNews = st.inEvents = false; st.surveyIdx = 0; st.surveyStart = 0;
+    diag('stuck', 'busy but nothing changed for 3 min', { activity: a && a.key, tries: st.stuck.tries, gstack: st.gstack.map(g => g.item), objective: st.objective && st.objective.text, page: page(), wiki: wikiPath() });
     const x = overlays().map(o => btns(o).find(b => b.getAttribute('aria-label') === 'Close') || btn(/^(Close|Cancel|Later)$/, o)).find(Boolean);
-    if (x) x.click();
-    log('Stuck — recovering (try ' + st.stuck.tries + ')');
+    if (x) { x.click(); log('Stuck — closed a screen that was in the way'); return true; }
+    clearWork(); log('Stuck — dropped the current step and re-planning (try ' + st.stuck.tries + ')');
     return true;
+  }
+  // drop in-progress work (not timers, not measurements)
+  function clearWork() { st.gstack = []; st.objective = null; st.train = null; st.cont = null; st.hk = null; st.surveyStart = 0; st.surveyIdx = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; st.reach = {}; st.grindMiss = {}; }
+  // 4.1.1: a mode change clears everything that belonged to the old mode, including its explanation
+  function resetMode() { clearWork(); st.why = null; st.task = ''; st.dailiesDone = st.questsDone = 0; st.timers.questcheck = st.timers.dailiescheck = 0; st.idleSince = 0; st.choiceAt = 0; }
+
+  // ---------- housekeeping: only while the hero is busy, one job at a time, 45 s cap ----------
+  function shopWanted() {
+    if (!(S.spendCoins || S.spendGems)) return false;
+    const last = st.hkDone.shop || 0; if (!last) return true;
+    if (st.goal && now() - last > 2 * 60000) { const have = st.goal.cur === 'gems' ? gems() - S.gemReserve : coins() - S.coinReserve; if (have >= st.goal.price) return true; }
+    return now() - last > 30 * 60000;
+  }
+  const HK = [
+    { k: 'news', label: 'Collecting news rewards', every: 30 * 60000, when: () => S.earnGems && /gems|hybrid/.test(S.mode) && canNav('NEWS'), fn: () => newsJob() },
+    { k: 'shop', label: 'Checking the shop', every: 0, when: () => shopWanted() && canNav('SHOP'), fn: () => shopJob() },
+    { k: 'events', label: 'Reading live events', every: 30 * 60000, when: () => /maxxp|hybrid|gold/.test(S.mode) && canNav('EVENTS'), fn: () => eventsJob() },
+    { k: 'survey', label: '', every: 60 * 60000, when: () => /maxxp|hybrid|gold/.test(S.mode), fn: () => surveyJob() },
+    { k: 'combat', label: 'Checking combat targets', every: 60 * 60000, when: () => /maxxp|hybrid|gold/.test(S.mode) && canNav('COMBAT'), fn: () => combatSurveyJob() }
+  ];
+  function housekeeping() {
+    if (st.hk) {
+      const j = HK.find(x => x.k === st.hk);
+      let busy = false; try { busy = j.fn(); } catch (e) { diag('error', j.k + ': ' + e.message); }
+      if (!busy || now() - st.hkStart > 45000) { if (busy) diag('hk-timeout', j.k + ' took over 45 s — stopped'); st.hk = null; st.hkDone[j.k] = now(); if (j.k === 'survey' && busy) { st.surveyStart = 0; st.surveyIdx = 0; } return false; }
+      st.task = j.k === 'survey' ? surveyLabel() : j.label; return true;
+    }
+    for (const j of HK) {
+      if (j.every && now() - (st.hkDone[j.k] || 0) < j.every) continue;
+      if (!j.when()) continue;
+      if (j.k === 'survey' && st.surveyResult && now() - st.surveyResult.at < j.every) { st.hkDone.survey = st.surveyResult.at; continue; }
+      st.hk = j.k; st.hkStart = now(); return housekeeping();
+    }
+    return false;
+  }
+
+  // ---------- idle watchdog: never sit idle ----------
+  // order: the mode itself → an activity measured earlier → a daily → the story quest → grinding the best gathering skill.
+  // Each fallback gets 25 s; one that fails is skipped for 10 min, so recovery never repeats the same failing move.
+  const RESCUE = [
+    ['mode', 'the current mode', () => modeAct(true)],
+    ['verified', 'a previously measured activity', () => runVerified()],
+    ['daily', 'a daily quest', () => !recent(st.dailiesDone) && dailiesJob()],
+    ['quest', 'the story quest', () => !recent(st.questsDone) && questJob()],
+    ['grind', 'grinding a gathering skill', () => grindJob(bestGatherSkill())]
+  ];
+  function rescue() {
+    const idleFor = Math.round((now() - st.idleSince) / 1000);
+    if (now() - st.rescueAt > 25000) { if (st.rescueAt) { const f = RESCUE[st.rescueIdx]; if (f) { skipFor('rescue:' + f[0], 10 * 60000); diag('watchdog', `fallback "${f[0]}" did not start anything in 25 s — skipping it for 10 min`); } st.rescueIdx++; } st.rescueAt = now(); }
+    while (st.rescueIdx < RESCUE.length && skipped('rescue:' + RESCUE[st.rescueIdx][0])) st.rescueIdx++;
+    if (st.rescueIdx >= RESCUE.length) {
+      if (st.rescueLogged !== 'all') { st.rescueLogged = 'all'; diag('watchdog', 'every fallback failed — retrying from the top in 2 min', { idleSeconds: idleFor, page: page(), wiki: wikiPath(), tiles: skillTiles().map(t => t.name) }); log('Nothing could start — retrying in 2 min'); }
+      st.task = 'Idle — nothing could start, retrying soon';
+      if (now() - st.rescueAt > 120000) { st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; for (const f of RESCUE) delete st.skip['rescue:' + f[0]]; }
+      return false;
+    }
+    const [k, label, fn] = RESCUE[st.rescueIdx];
+    if (st.rescueLogged !== k) { st.rescueLogged = k; diag('watchdog', `idle ${idleFor} s — trying ${k}`); if (k !== 'mode') log(`Idle ${idleFor} s — trying ${label}`); }
+    if (k !== 'mode') { st.task = `Idle — starting ${label}`; decide(`Hero idle ${idleFor} s; fallback: ${label}`); }
+    let acted = false; try { acted = fn(); } catch (e) { diag('error', 'rescue ' + k + ': ' + e.message); }
+    if (!acted && k !== 'mode') { skipFor('rescue:' + k, 10 * 60000); diag('watchdog', `fallback "${k}" had nothing to start`); st.rescueIdx++; st.rescueAt = now(); }
+    if (!acted && k === 'mode' && now() - st.rescueAt > 8000) { st.rescueIdx++; st.rescueAt = now(); }
+    return acted;
+  }
+  function runVerified() {
+    for (const v of topVerified()) {
+      if (skipped('verified:' + v.key)) continue;
+      const [sk, item] = v.key.split(': ');
+      if (runningItem(item)) return false;
+      skipFor('verified:' + v.key, 120000);
+      if (sk === 'COMBAT') return runCombat({ name: nice(item), score: v.xph }, 'Fallback');
+      return runChoice({ kind: 'skill', skill: nice(sk), name: nice(item), score: v.xph }, 'Fallback');
+    }
+    return false;
   }
 
   // ---------- main tick ----------
@@ -703,14 +879,36 @@
   // keep calling a job every tick while it is navigating/acting; otherwise re-check on a timer
   function run(name, resume) {
     const fn = name === 'quest' ? questJob : dailiesJob, every = name === 'quest' ? 30000 : 45000;
-    if (st.cont === name || resume || isIdle() || due(name + 'check', every)) st.cont = fn() ? name : null;
+    if (st.cont === name || resume || isIdle() || due(name + 'check', every)) {
+      if (st.cont !== name) st.contSince = now();
+      st.cont = fn() ? name : null;
+      if (st.cont && now() - st.contSince > 60000 && isIdle()) { diag('watchdog', name + ' kept navigating for 60 s without starting anything'); st.cont = null; if (name === 'quest') st.questsDone = now(); else st.dailiesDone = now(); }
+    }
+    return !!st.cont;
+  }
+  function modeAct(idle) {
+    const resume = st.pendingResume || idle; st.pendingResume = false;
+    switch (S.mode) {
+      case 'quest': st.task = 'Story quests'; return run('quest', resume);
+      case 'gems':
+        st.task = 'Gems: dailies, then story quests';
+        return !recent(st.dailiesDone) ? run('dailies', resume) : run('quest', resume);
+      case 'hybrid':
+        if (!recent(st.dailiesDone)) { st.task = 'Hybrid: dailies → story → best XP'; return run('dailies', resume); }
+        if (!recent(st.questsDone)) { st.task = 'Hybrid: story quest'; return run('quest', resume); }
+        return maxXpJob();
+      case 'maxxp': return maxXpJob();
+      case 'gold': return goldJob();
+      case 'grind': st.task = 'Grinding ' + (S.grindSkill || '—'); return grindJob(S.grindSkill);
+    }
+    return false;
   }
   function step() {
     if (handlePopups()) return;
     const claimTop = btn(/^Quest done!/); if (claimTop && /quest|hybrid|gems/.test(S.mode)) { press(claimTop, 'Claimed quest'); return; }
-    if (stuckCheck()) return;
     const auto = S.respectAuto && automationActive();
-    if (auto) { st.task = auto === 'daily' ? 'Game is running this daily (it gathers materials itself) — waiting' : auto === 'queue' ? 'Your Task Queue is running — bot only claims rewards' : 'Weekly Quester is running — bot only claims rewards'; return; }
+    if (auto) { st.idleSince = 0; st.task = auto === 'daily' ? 'Game is running this daily (it gathers materials itself) — waiting' : auto === 'queue' ? 'Your Task Queue is running — bot only claims rewards' : 'Weekly Quester is running — bot only claims rewards'; return; }
+    if (stuckCheck()) return;
 
     // bait
     if (/Missing bait/i.test(topText()) && now() - st.baitBought > 20000) st.needBait = st.needBait || now();
@@ -723,42 +921,32 @@
 
     if (st.gstack.length) { st.task = 'Gathering ' + st.gstack.map(g => g.item).reverse().join(' ← '); gatherStep(); return; }
 
-    // housekeeping on timers (each visits one page briefly)
-    if (S.earnGems && /gems|hybrid/.test(S.mode) && canNav('NEWS') && (st.inNews || due('news', 30 * 60000))) { st.inNews = newsJob(); if (st.inNews) return; }
-    if ((S.spendCoins || S.spendGems) && canNav('SHOP') && (st.inShop || due('shop', 10 * 60000))) { st.inShop = shopJob(); if (st.inShop) return; }
-    if (/maxxp|hybrid|gold/.test(S.mode) && canNav('EVENTS') && (st.inEvents || due('events', 15 * 60000))) { st.inEvents = eventsJob(); if (st.inEvents) return; }
-    if (/maxxp|hybrid|gold|gems/.test(S.mode) && (st.surveying || due('survey', 20 * 60000))) { st.surveying = surveyJob(); if (st.surveying) { st.task = `Surveying skills for XP rates (${st.surveyIdx + 1}/${Object.keys(st.levels).length || '?'})`; return; } }
-    if (/maxxp|hybrid|gold/.test(S.mode) && canNav('COMBAT') && (st.combatSurveying || due('combatsurvey', 20 * 60000))) { st.combatSurveying = combatSurveyJob(); if (st.combatSurveying) { st.task = 'Checking combat targets'; return; } }
-
     if (st.train) {
       const t = st.train, lv = skillLevel(t.skill);
-      if ((t.level && lv != null && lv >= t.level) || now() >= t.until) {
-        log(t.level && lv >= t.level ? `${t.skill} reached Lv. ${lv} — back to the quest` : `Back to the quest to re-check`);
+      if ((t.level && lv != null && lv >= t.level) || now() >= t.until || skipped('skill:' + t.skill)) {
+        log(t.level && lv >= t.level ? `${t.skill} reached Lv. ${lv} — back to the quest` : skipped('skill:' + t.skill) ? `Can't open ${t.skill} — leaving the quest for now` : `Back to the quest to re-check`);
+        if (skipped('skill:' + t.skill)) st.questsDone = now();
         st.train = null; st.cont = null; st.timers.questcheck = 0; st.pendingResume = true;
       } else {
         st.task = `Training ${t.skill}${t.level ? ` to Lv. ${t.level}` : ''} for "${t.quest || 'the quest'}"${lv != null ? ` (now Lv. ${lv})` : ''}`;
-        decide(`Quest step "${t.quest}" is locked behind ${t.skill} Lv. ${t.level || '?'}; training its best activity first`);
-        grindJob(t.skill); return;
+        decide(`Quest step "${t.quest}" is locked behind ${t.skill} Lv. ${t.level || '?'}; training ${t.skill} first`);
+        if (grindJob(t.skill) || !isIdle()) return;
+        // could not start training while idle: fall through to the watchdog
       }
     }
 
-    const resume = st.pendingResume; st.pendingResume = false;
-    switch (S.mode) {
-      case 'quest': st.task = 'Story quests'; run('quest', resume); break;
-      case 'gems':
-        st.task = 'Gems: dailies, then story quests';
-        if (!recent(st.dailiesDone)) run('dailies', resume); else run('quest', resume);
-        break;
-      case 'hybrid':
-        st.task = 'Hybrid: dailies → story → best XP';
-        if (!recent(st.dailiesDone)) run('dailies', resume);
-        else if (!recent(st.questsDone)) run('quest', resume);
-        else maxXpJob();
-        break;
-      case 'maxxp': maxXpJob(); break;
-      case 'gold': goldJob(); break;
-      case 'grind': st.task = 'Grinding ' + (S.grindSkill || '—'); grindJob(S.grindSkill); break;
+    // 1. hero idle: fix that first; housekeeping waits
+    if (isIdle()) {
+      st.idleSince = st.idleSince || now();
+      if (st.hk) { diag('hk-abort', st.hk + ' paused because the hero is idle'); st.hkDone[st.hk] = now() - (HK.find(x => x.k === st.hk).every || 0) + 5 * 60000; st.hk = null; }
+      if (now() - st.idleSince < 20000) { modeAct(true); return; }
+      rescue(); return;
     }
+    if (st.idleSince) { diag('idle-end', `hero busy again after ${Math.round((now() - st.idleSince) / 1000)} s`); st.idleSince = 0; st.rescueIdx = 0; st.rescueAt = 0; st.rescueLogged = null; }
+
+    // 2. hero busy: housekeeping (one page at a time), then the mode's periodic checks
+    if (housekeeping()) return;
+    modeAct(false);
   }
 
   // ---------- wake lock ----------
@@ -778,6 +966,11 @@
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
       currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
+      survey2: { result: st.surveyResult, ok: Object.keys(st.surveyOk), failed: st.surveyFail },
+      detection: { wiki: wikiPath(), page: page(), openSkill: openSkill(), tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs() },
+      modeStats: Object.fromEntries(Object.entries(st.modeStats).map(([k, v]) => [k, { minutes: +v.minutes.toFixed(1), xpPerHour: v.minutes > 1 ? Math.round(v.xp / (v.minutes / 60)) : null, idlePct: v.minutes ? Math.round(100 * v.idleMinutes / v.minutes) : 0 }])),
+      efficiencyRanking: Object.entries(st.act).filter(([k, v]) => /: /.test(k) && v.ms > 60000).map(([k, v]) => ({ activity: k, minutes: +(v.ms / 60000).toFixed(1), xpPerHour: Math.round(v.xp / (v.ms / 3.6e6)) })).sort((a, b) => b.xpPerHour - a.xpPerHour),
+      failures: st.diag.filter(d => /fail|watchdog|stuck|timeout|abort|error/.test(d.type)).slice(-60),
       anomalies: st.diag.filter(d => d.type === 'anomaly'), log: st.diag.slice(-250)
     };
     return JSON.stringify(rep, null, 1);
@@ -796,12 +989,12 @@
   }
 
   // ---------- panel (middle right, collapsible) ----------
-  const css = `#dsb4{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:2147483646;width:220px;max-height:80vh;max-height:calc(100dvh - 150px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font:12px/1.35 -apple-system,system-ui,sans-serif;color:#f1e4c3;background:rgba(18,12,7,.96);border:1px solid #b8892a;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.65);-webkit-user-select:none;user-select:none}
+  const css = `#dsb4{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:2147483646;width:220px;display:flex;flex-direction:column;max-height:70vh;max-height:calc(100dvh - 210px);overflow:hidden;font:12px/1.35 -apple-system,system-ui,sans-serif;color:#f1e4c3;background:#120c07;border:1px solid #b8892a;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.65);-webkit-user-select:none;user-select:none}
 #dsb4 *{box-sizing:border-box}
-#dsb4 .hd{display:flex;align-items:center;gap:6px;padding:8px 8px 7px 10px;border-bottom:1px solid #3a2a12}
+#dsb4 .hd{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:6px 6px 6px 10px;border-bottom:1px solid #3a2a12;background:#1a110a}#dsb4 .hd button{min-height:30px;min-width:30px;padding:0 4px}
 #dsb4 .hd b{font-size:13px;white-space:nowrap}#dsb4 .hd em{white-space:nowrap;font-style:normal;font-size:9px;color:#1e1406;background:#e8b83a;border-radius:4px;padding:1px 4px}#dsb4 .md{flex:1;color:#b9a77f;font-size:11px;text-align:right;white-space:nowrap}
 #dsb4 .dot{width:9px;height:9px;border-radius:50%;background:#6fae4f;box-shadow:0 0 6px #6fae4f}#dsb4.off .dot{background:#ae4f4f;box-shadow:0 0 6px #ae4f4f}
-#dsb4 .bd{padding:8px 10px 10px}#dsb4 .k{font-size:10px;color:#a8946a;margin-bottom:2px}
+#dsb4 .bd{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:8px 10px 10px}#dsb4 .k{font-size:10px;color:#a8946a;margin-bottom:2px}
 #dsb4 .sec{padding:6px 0;border-bottom:1px solid #2c2010}#dsb4 .sec:first-child{padding-top:0}
 #dsb4 .big{font-size:14px;font-weight:650;color:#fff3d2;line-height:1.25}#dsb4 .sub{color:#c9b791}
 #dsb4 .bar{height:5px;border-radius:3px;background:#2c2010;margin-top:4px;overflow:hidden}#dsb4 .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#c8962a,#f0cf6a);transition:width .4s}
@@ -819,10 +1012,10 @@
 #dsb4 .lg{font-size:10px;color:#a8946a;margin-top:3px}
 #dsb4.open .sx{display:none}
 #dsb4 .hide{display:none}
-#dsb4.min{width:auto;border-radius:12px 0 0 12px;right:0}#dsb4.min .bd,#dsb4.min .md,#dsb4.min b,#dsb4.min em{display:none}#dsb4.min .hd{border:0;padding:10px 8px}`;
+#dsb4.min{width:auto;border-radius:12px 0 0 12px;right:0}#dsb4.min .bd,#dsb4.min .md,#dsb4.min b,#dsb4.min em,#dsb4.min [data-a="pause"]{display:none}#dsb4.min .hd{border:0;padding:10px 8px}`;
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
-  P.innerHTML = `<div class="hd"><span class="dot"></span><b>DS Bot</b><em>v4 beta</em><span class="md" data-f="md"></span><button data-a="min">–</button></div>
+  P.innerHTML = `<div class="hd"><span class="dot"></span><b>DS Bot</b><em>v4 beta</em><span class="md" data-f="md"></span><button data-a="pause" title="Pause / start">⏸</button><button data-a="min" title="Minimise">–</button></div>
 <div class="bd">
 <div class="sec"><div class="k">Doing now</div><div class="big" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="sub" data-f="actsub"></div></div>
 <div class="sec"><div class="k">Bot task</div><div class="task" data-f="task"></div><div class="why" data-f="why"></div></div>
@@ -840,17 +1033,17 @@
 </div>
 <div class="log" data-f="log"></div></div>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
-  const set = (n, v) => { const e = F(n); if (e && e.textContent !== v) e.textContent = v; };
+  const set = (n, v) => { const e = F(n); v = String(v == null ? '' : v).replace(/\bNaN\b|\bundefined\b|\bnull\b/g, '—'); if (e && e.textContent !== v) e.textContent = v; };
   const pct = (a, b) => Math.max(0, Math.min(100, b ? a / b * 100 : 0)).toFixed(0) + '%';
   const short = n => n == null || isNaN(n) ? '—' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.abs(n) >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString();
   let minimized = false;
   P.querySelectorAll('[data-i]').forEach(i => { i.value = S[i.dataset.i]; i.addEventListener('change', () => { S[i.dataset.i] = Math.max(0, num(i.value)); i.value = S[i.dataset.i]; save(); }); });
   A('mode').value = S.mode;
-  A('mode').addEventListener('change', e => { S.mode = e.target.value; st.gstack = []; st.objective = null; st.timers = {}; st.dailiesDone = st.questsDone = 0; save(); log('Mode: ' + e.target.selectedOptions[0].text); update(); });
+  A('mode').addEventListener('change', e => { S.mode = e.target.value; resetMode(); save(); diag('mode', 'changed to ' + S.mode); log('Mode: ' + e.target.selectedOptions[0].text); update(); });
 
   function update() {
     P.classList.toggle('off', !S.on); P.classList.toggle('min', minimized);
-    A('min').textContent = minimized ? '🐉' : '–';
+    A('min').textContent = minimized ? '🐉' : '–'; A('pause').textContent = S.on ? '⏸' : '▶';
     if (minimized) return;
     set('md', `${short(coins())} 🪙 ${short(gems())} 💎`);
     const a = activity(), p = (topText().match(/(\d+)%/) || [, 0])[1], left = lines(topBar()).find(l => / left$/.test(l));
@@ -876,7 +1069,7 @@
     const html = `<span>XP/h</span><b>${xph == null ? '—' : short(xph)}</b><span>Levels</span><b>+${(s.lv || 0) - (s.lv0 || 0)}</b><span>Gems</span><b>+${short(s.gIn || 0)} / −${short(s.gOut || 0)}</b><span>Coins</span><b>+${short(s.cIn || 0)} / −${short(s.cOut || 0)}</b><span>Coins/h</span><b>${cph == null ? '—' : short(cph)}</b><span>Tracking</span><b>${s.src === 'game' ? 'exact' : 'from screen'}</b>`;
     const se = F('stats'); if (se.innerHTML !== html) se.innerHTML = html;
     const br = st.breakdown || {}, tot = Object.values(br).reduce((x, y) => x + y, 0);
-    const COL = { quest: '#e8b83a', training: '#6fae4f', gathering: '#5b8fd1', idle: '#8a3b3b' };
+    const COL = { quest: '#e8b83a', training: '#6fae4f', gathering: '#5b8fd1', navigation: '#8a6d3b', idle: '#8a3b3b' };
     const bh = tot ? Object.entries(COL).map(([k, c]) => `<i style="width:${(100 * (br[k] || 0) / tot).toFixed(1)}%;background:${c}"></i>`).join('') : '';
     const be = F('brk'); if (be.innerHTML !== bh) be.innerHTML = bh;
     set('lg', tot ? Object.keys(COL).filter(k => br[k]).map(k => `${k[0].toUpperCase() + k.slice(1)} ${Math.round(100 * br[k] / tot)}%`).join(' · ') : '');
@@ -894,10 +1087,10 @@
 
   P.addEventListener('click', e => {
     const b = e.target.closest('button'); const a = b && b.dataset.a; if (!a) return;
-    if (a === 'on') { S.on = !S.on; st.gstack = []; st.timers = {}; st.stuck.since = now(); st.stuck.tries = 0; }
+    if (a === 'on' || a === 'pause') { S.on = !S.on; clearWork(); st.idleSince = 0; st.stuck.since = now(); st.stuck.tries = 0; diag('toggle', S.on ? 'started' : 'paused'); }
     if (a === 'skill') { const s = openSkill(); if (s) { S.grindSkill = s; S.mode = 'grind'; A('mode').value = 'grind'; log('Grinding ' + s); } else log('Open a skill page first'); }
     if (a === 'wake') { S.wake = !S.wake; setWake(S.wake); }
-    if (['spendCoins', 'spendGems', 'earnGems', 'respectAuto', 'showLog', 'drawer'].includes(a)) { S[a] = !S[a]; if (a === 'spendGems' || a === 'spendCoins') st.timers.shop = 0; }
+    if (['spendCoins', 'spendGems', 'earnGems', 'respectAuto', 'showLog', 'drawer'].includes(a)) { S[a] = !S[a]; if (a === 'spendGems' || a === 'spendCoins') st.hkDone.shop = 0; }
     if (a === 'g-') S.gatherSecs = Math.max(30, S.gatherSecs - 30);
     if (a === 'g+') S.gatherSecs = Math.min(600, S.gatherSecs + 30);
     if (a === 'export') showExport();
@@ -914,5 +1107,6 @@
     exportText
   };
   if (S.wake) setWake(true);
+  loadCache(); readSkillLevels();
   sample(); update(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
 })();
