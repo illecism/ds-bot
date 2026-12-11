@@ -1,0 +1,7 @@
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const s=fs.readFileSync('src/dsbot-v4.js','utf8');
+const api=new Function(s.slice(s.indexOf('  function normalizeMode('),s.indexOf('  normalizeMode(S);'))+';return {normalizeMode,hybridOrder,allowsDaily,allowsStory,allowsTrainingFallback}')();
+for(const [hybridFocus,hybridDaily,hybridStory,want] of [["daily",true,true,["dailies","quest","xp"]],["story",true,true,["quest","dailies","xp"]],["xp",true,true,["xp","dailies","quest"]],["daily",false,true,["quest","xp"]],["story",true,false,["dailies","xp"]],["xp",false,false,["xp"]]])assert.deepEqual(api.hybridOrder({hybridFocus,hybridDaily,hybridStory}),want);
+for(const [m,want] of [['gems','hybrid'],['gold','hybrid'],['dailies','dailies'],['invalid','hybrid']])assert.equal(api.normalizeMode({mode:m}).mode,want);
+for(const [m,d,q,t] of [['dailies',true,false,false],['quest',false,true,false],['maxxp',false,false,true],['hybrid',false,false,true]]){const z={mode:m,hybridDaily:false,hybridStory:false};assert.equal(api.allowsDaily(z),d);assert.equal(api.allowsStory(z),q);assert.equal(api.allowsTrainingFallback(z),t);}
+console.log('14 priority and migration scenarios passed');

@@ -1,5 +1,11 @@
 # DS Bot changelog
 
+## 4.2.0-beta (2026-12-11)
+- Redesigned mobile panel with Home, Modes, Settings and Logs tabs.
+- Custom Hybrid priorities and task switches; dedicated Daily Quests; remove standalone gold/gem modes.
+- Keep pause accessible on collapsed panel and isolate beta settings.
+- Seasonal gameplay adapters deferred pending real UI fixtures. See docs/BETA-4.2.0.md.
+
 ## 4.1.5-beta (2026-12-11)
 - Fix clean XP/hour history index and separate gross and net coin rates.
 - Avoid repeated milestone claims within a loaded session.

@@ -6,6 +6,7 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
+| 4.2.0 | Beta — new UI and custom Hybrid | [`loaders/v4.2.0.txt`](loaders/v4.2.0.txt) |
 | 4.1.5 | Beta — rate and milestone hotfix | [`loaders/v4.1.5.txt`](loaders/v4.1.5.txt) |
 | 4.1.4 | Previous beta | [`loaders/v4.1.4.txt`](loaders/v4.1.4.txt) |
 | 4.1.3 | Stable (promoted by project owner; iPhone validation of 4.1.3 pending) | [`loaders/v4.1.3.txt`](loaders/v4.1.3.txt) |
