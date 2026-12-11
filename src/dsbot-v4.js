@@ -1,4 +1,4 @@
-/* DS Bot v4 (experimental) — DragonScape Idle progression optimizer.
+/* DS Bot v4.1 (experimental) — DragonScape Idle progression optimizer.
    Modes: Hybrid, Max XP, Gem Farming, Quest, Gold Farming, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.0.1-exp';
+  const VERSION = '4.1.0-exp';
   const KEY = 'dsb_v4_settings';
   const DEF = { on: true, mode: 'hybrid', gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -107,10 +107,14 @@
     if (/Targets/.test(t) && /Dungeons/.test(t)) return 'combat';
     return 'other';
   }
-  function openSkill() {
-    const el = [...document.querySelectorAll('main *')].find(e => e.children.length < 8 && /^\S.*\n\s*Lv\. \d+\n.*XP to \d+/.test(e.innerText || ''));
-    return el ? el.innerText.split('\n')[0].trim() : '';
+  // FIX 4.1: an event badge (e.g. "+25% Mining Speed") can sit between "Lv. N" and "XP to N" in the header
+  const HEAD = /^([A-Z][A-Za-z' ]+)\n\s*Lv\. (\d+)\n(?:[^\n]*\n){0,4}?[^\n]*?([\d,]+) XP to (\d+)/;
+  function skillHeader() {
+    const m = mainEl(); if (!m) return null;
+    for (const e of m.querySelectorAll('*')) { if (e.children.length > 14) continue; const t = e.innerText || ''; if (t.length > 400) continue; const h = t.match(HEAD); if (h) return { name: h[1].trim(), lvl: +h[2], toNext: num(h[3]), next: +h[4] }; }
+    return null;
   }
+  function openSkill() { const h = skillHeader(); return h ? h.name : ''; }
   function goSkill(name) {
     const b = btns().find(b => (b.getAttribute('aria-label') || '').toLowerCase().startsWith(name.toLowerCase() + ','));
     if (b) { b.click(); return true; }
@@ -119,7 +123,7 @@
   // current level of a skill: from its page header ("Mining / Lv. 12") or the skill list labels
   function skillLevel(sk) {
     readSkillLevels();
-    if (openSkill() === sk) { const el = [...document.querySelectorAll('main *')].find(e => e.children.length < 8 && /^\S.*\n\s*Lv\. \d+\n.*XP to \d+/.test(e.innerText || '')); const m = el && el.innerText.match(/Lv\. (\d+)/); if (m) st.levels[sk] = +m[1]; }
+    const h = skillHeader(); if (h && h.name === sk) { st.levels[sk] = h.lvl; noteToNext(h); }
     return st.levels[sk] != null ? st.levels[sk] : null;
   }
   function readSkillLevels() {
@@ -160,6 +164,13 @@
   const rowNamed = name => skillRows().find(r => r.name.toLowerCase() === name.toLowerCase());
   function haveItem(name) { const r = rowNamed(name); if (r && r.count != null) return r.count; const c = invCount(name); return c == null ? null : c; }
 
+  // ---------- decisions: why the bot is doing what it does ----------
+  function decide(why, alts) {
+    if (st.why && st.why.text === why) return;
+    st.why = { text: why, alts: alts || [], at: now() };
+    st.decisions = st.decisions || []; st.decisions.push({ t: new Date().toISOString(), why, alts: alts || [] }); if (st.decisions.length > 60) st.decisions.shift();
+  }
+
   // ---------- logging & diagnostics ----------
   function log(m, data) {
     diag('log', m, data);
@@ -170,16 +181,48 @@
   function diag(type, msg, data) { st.diag.push({ t: new Date().toISOString(), type, msg, data: data || null, act: (activity() || {}).key || null, page: page() }); if (st.diag.length > 400) st.diag.splice(0, st.diag.length - 400); }
 
   // ---------- stats ----------
+  const nice = s => String(s).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  const SKEY = { Health: 'hitpoints', Spellcrafting: 'runecrafting' };
+  const skillKey = sk => SKEY[sk] || sk.toLowerCase();
+  function balances() { // FIX 4.1: exact numbers from game memory when readable; never count a failed read as spending
+    const g = gameState(); if (g && typeof g.gold === 'number' && typeof g.gems === 'number') return { c: g.gold, g: g.gems, src: 'game' };
+    const w = wealth(); return w.length >= 2 ? { c: w[0], g: w[1], src: 'screen' } : null;
+  }
+  function category() {
+    if (S.respectAuto && automationActive()) return 'quest';
+    if (isIdle()) return 'idle';
+    if (st.gstack.length) return 'gathering';
+    if (st.train) return 'training';
+    if (st.objective && /quest|daily/.test(st.objective.src)) return 'quest';
+    return 'training';
+  }
+  function noteToNext(h) { const g = gameState(); st.next = st.next || {}; st.next[h.name] = { toNext: h.toNext, lvl: h.lvl, xpAt: g && g.xp ? g.xp[skillKey(h.name)] : null, at: now() }; }
   function sample() {
-    const c = coins(), g = gems(), x = xpTotal(), lv = totalLvl(), a = activity(), t = now();
-    if (!st.stats) { st.stats = { c0: c, g0: g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: c, lg: g, lx: x, hist: [] }; return; }
-    const s = st.stats;
-    if (c > s.lc) s.cIn += c - s.lc; else if (c < s.lc) s.cOut += s.lc - c;
-    if (g > s.lg) s.gIn += g - s.lg; else if (g < s.lg) s.gOut += s.lg - g;
-    if (x != null && s.lx != null && x > s.lx && a) { const k = a.key; const e = st.act[k] || (st.act[k] = { xp: 0, coins: 0, ms: 0 }); e.xp += x - s.lx; }
-    if (a) { const e = st.act[a.key] || (st.act[a.key] = { xp: 0, coins: 0, ms: 0 }); e.ms += t - (s.lt || t); if (c > s.lc) e.coins += c - s.lc; }
-    s.lc = c; s.lg = g; if (x != null) s.lx = x; s.lt = t; s.lv = lv;
-    s.hist.push([t, x, c]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
+    const b = balances(), x = xpTotal(), lv = totalLvl(), a = activity(), t = now(), g = gameState();
+    if (!b) return;
+    if (!st.stats) { st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [], src: b.src }; st.breakdown = {}; return; }
+    const s = st.stats, dt = t - (s.lt || t);
+    if (b.c > s.lc) s.cIn += b.c - s.lc; else if (b.c < s.lc) s.cOut += s.lc - b.c;
+    if (b.g > s.lg) s.gIn += b.g - s.lg; else if (b.g < s.lg) s.gOut += s.lg - b.g;
+    if (x != null && s.lx != null && x > s.lx && a) { const e = st.act[a.key] || (st.act[a.key] = { xp: 0, coins: 0, ms: 0 }); e.xp += x - s.lx; }
+    if (a) { const e = st.act[a.key] || (st.act[a.key] = { xp: 0, coins: 0, ms: 0 }); e.ms += dt; if (b.c > s.lc) e.coins += b.c - s.lc; }
+    if (dt > 0 && dt < 120000 && S.on) { const k = category(); st.breakdown[k] = (st.breakdown[k] || 0) + dt; }
+    s.lc = b.c; s.lg = b.g; s.src = b.src; if (x != null) s.lx = x; s.lt = t; s.lv = lv;
+    s.hist.push([t, x, b.c]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
+    // per-skill XP history for level ETAs
+    if (g && g.xp) { st.sx = st.sx || []; st.sx.push([t, Object.assign({}, g.xp)]); while (st.sx.length && t - st.sx[0][0] > 10 * 60000) st.sx.shift(); }
+  }
+  // time to the next level of the skill being trained
+  function levelEta() {
+    const a = activity(), g = gameState(); if (!a || !g || !g.xp || !st.next) return null;
+    let sk = nice(a.skill); if (sk === 'Combat') sk = nice(g.activeSkill === 'hitpoints' ? 'Health' : (g.activeLoadout || g.activeSkill || 'melee'));
+    const n = st.next[sk]; if (!n || n.xpAt == null) return null;
+    const key = skillKey(sk), left = n.toNext - ((g.xp[key] || 0) - n.xpAt);
+    if (left <= 0) return { sk, lvl: n.lvl + 1, mins: 0 };
+    const h = st.sx || []; if (h.length < 10) return null;
+    const dxp = (g.xp[key] || 0) - (h[0][1][key] || 0), dh = (now() - h[0][0]) / 3.6e6;
+    const r = dh > 0.02 ? dxp / dh : 0; if (r <= 0) return null;
+    return { sk, lvl: n.lvl + 1, mins: Math.round(left / r * 60), rate: r };
   }
   function rate(idx) { const h = st.stats && st.stats.hist; if (!h || h.length < 3 || h[0][idx] == null) return null; const a = h[0], b = h[h.length - 1]; const dt = (b[0] - a[0]) / 3.6e6; return dt > 0.02 ? (b[idx] - a[idx]) / dt : null; }
   const measured = key => { const e = st.act[key]; return e && e.ms > 180000 ? { xph: e.xp / (e.ms / 3.6e6), cph: e.coins / (e.ms / 3.6e6) } : null; };
@@ -348,6 +391,7 @@
       if (st.objective.pressed && now() - st.objective.pressed < 60000) return false;
     }
     st.objective.pressed = now();
+    decide(src === 'daily' ? `Daily quest "${o.text}" (${o.done}/${o.need}) scored best` : `Story quest step "${o.text}" (${o.done}/${o.need})`, src === 'daily' ? st.dailyAlts : null);
     press(startBtn, (src === 'daily' ? 'Daily: ' : 'Quest step: ') + o.text);
     return true;
   }
@@ -402,6 +446,7 @@
     // score: gems+XP per estimated minute, bonus when the item also counts for the story quest
     const est = r => { const sv = st.survey[r.skill]; const row = sv && sv.rows.find(x => words(x.name).some(w => words(target(r.text)).includes(w))); return (r.need - r.done) * (row && row.secs ? row.secs : 4) / 60; };
     open.forEach(r => { r.score = (r.gems * 400 + r.xp) / Math.max(1, est(r)) * (1 + 0.5 * Math.max(0, overlap(r.text) - 1)); });
+    st.dailyAlts = open.slice().sort((a, b) => b.score - a.score).slice(0, 4).map(r => `${r.text}: ${r.xp.toLocaleString()} XP + ${r.gems} gems, ~${Math.round(est(r))} min${overlap(r.text) > 1 ? ', also counts for the story quest' : ''}`);
     const best = open.filter(r => r.state === 'start' || r.state === 'stop' || r.state === 'active').sort((a, b) => b.score - a.score)[0];
     if (!best) return false;
     if (best.state !== 'start') { st.objective = Object.assign(st.objective || {}, { text: best.text, done: best.done, need: best.need, src: 'daily' }); return false; }
@@ -429,38 +474,96 @@
   const eventMult = skill => { const e = st.events[skill]; return e ? (1 + (e.xp || 0)) / Math.max(0.2, 1 - (e.speed || 0)) : 1; };
 
   // visit each skill page once and note the best rows (XP per action and timer)
+  // FIX 4.1: each skill gets 4 tries and the whole survey 2 minutes, so it can never loop forever
   function surveyJob() {
     readSkillLevels();
-    const skills = Object.keys(st.levels).filter(s => !/Melee|Ranged|Magic|Health|Prayer|Pets/.test(s));
-    if (!skills.length) { nav('SKILLS'); return true; }
+    const skills = Object.keys(st.levels).filter(s => !/Pets/.test(s));
+    if (!skills.length) { if (!nav('SKILLS') && ++st.surveyMiss > 6) { st.surveyMiss = 0; return false; } st.surveyMiss = st.surveyMiss || 1; return true; }
+    if (!st.surveyStart) st.surveyStart = now();
     st.surveyIdx = st.surveyIdx || 0;
-    if (st.surveyIdx >= skills.length) { st.surveyIdx = 0; diag('survey', 'done', Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows.filter(r => r.state !== 'locked').map(r => `${r.name} ${r.xp}xp/${r.secs}s`)]))); return false; }
-    const s = skills[st.surveyIdx];
-    if (openSkill() !== s) { goSkill(s); return true; }
-    const seenN = new Set();
-    st.survey[s] = { at: now(), rows: skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs })) };
+    const done = () => { st.surveyIdx = 0; st.surveyStart = 0; st.surveyTries = {}; diag('survey', 'done', Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows.filter(r => r.state !== 'locked').map(r => `${r.name} ${r.xp}xp/${r.secs}s ${r.state}`)]))); return false; };
+    if (now() - st.surveyStart > 120000) { diag('survey', 'timed out at ' + skills[st.surveyIdx]); return done(); }
+    if (st.surveyIdx >= skills.length) return done();
+    const sk = skills[st.surveyIdx];
+    const h = skillHeader();
+    if (!h || h.name !== sk) {
+      st.surveyTries = st.surveyTries || {}; st.surveyTries[sk] = (st.surveyTries[sk] || 0) + 1;
+      if (st.surveyTries[sk] > 4) { diag('survey', 'could not open ' + sk); st.surveyIdx++; return true; }
+      goSkill(sk); return true;
+    }
+    st.levels[sk] = h.lvl; noteToNext(h);
+    if (!/^(Melee|Ranged|Magic|Health|Prayer)$/.test(sk)) {
+      const seenN = new Set();
+      st.survey[sk] = { at: now(), rows: skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs })) };
+    }
     st.surveyIdx++; return true;
+  }
+
+  // combat targets: the game shows its own XP/h and food/h per monster
+  function combatSurveyJob() {
+    if (page() !== 'combat') { if (!nav('COMBAT') && ++st.combatMiss > 6) { st.combatMiss = 0; return false; } return true; }
+    st.combatMiss = 0;
+    const m = mainEl(), tl = totalLvl();
+    const areas = btns(m).filter(b => /Lvl \d+.\d+ .*total level ([\d,]+)/.test(T(b)));
+    st.combatOpened = st.combatOpened || {};
+    st.combatAcc = st.combatAcc || {};
+    for (const r of combatRows()) st.combatAcc[r.name] = r;           // keep rows even if an area collapses again
+    for (const a of areas) { const req = num(T(a).match(/total level ([\d,]+)/)[1]); const nm = T(a).split(' Lvl ')[0]; if (req <= tl && !st.combatOpened[nm]) { st.combatOpened[nm] = 1; a.click(); return true; } }
+    st.combat = Object.values(st.combatAcc); st.combatOpened = {}; st.combatAcc = {}; st.combatAt = now();
+    st.food = num(((m.innerText || '').match(/([\d,]+) food\s*\n?\s*ready/) || [, '0'])[1]);
+    diag('combat', 'targets', st.combat.map(c => `${c.name} L${c.lvl} ${Math.round(c.xph)}xp/h ${c.food}food/h`));
+    return false;
+  }
+  function combatRows() {
+    const out = [], seen = new Set(), m = mainEl(); if (!m) return out;
+    for (const f of btns(m).filter(b => /^(Fight|Stop)$/i.test(T(b)))) {
+      let r = f.parentElement; while (r && !(/Lvl \d+/.test(T(r)) && /XP\/h/.test(T(r)))) r = r.parentElement;
+      if (!r || T(r).length > 200) continue;
+      const mm = T(r).match(/^(.+?) Lvl (\d+) ([\d.]+)s .*?([\d.]+)([kM]?) XP\/h ([\d,]+) food\/h/);
+      if (!mm || seen.has(mm[1])) continue; seen.add(mm[1]);
+      out.push({ name: mm[1], lvl: +mm[2], secs: +mm[3], xph: +mm[4] * (mm[5] === 'M' ? 1e6 : mm[5] === 'k' ? 1000 : 1), food: num(mm[6]), best: /Best XP/.test(T(r)), state: /^Stop$/i.test(T(f)) ? 'running' : 'start' });
+    }
+    return out;
+  }
+  function runCombat(c, why) {
+    if (runningItem(c.name)) return false;
+    if (page() !== 'combat') { nav('COMBAT'); return true; }
+    const m = mainEl();
+    const f = btns(m).find(b => /^Fight$/.test(T(b)) && (() => { let r = b.parentElement; while (r && !/Lvl \d+/.test(T(r))) r = r.parentElement; return r && T(r).startsWith(c.name + ' Lvl'); })());
+    if (f) { press(f, `${why}: fight ${c.name} (~${Math.round(c.score).toLocaleString()} XP/h)`); st.choiceAt = now(); st.objective = null; return true; }
+    // open the areas one by one until the monster shows up
+    const areas = btns(m).filter(b => /Lvl \d+.\d+ .*total level/.test(T(b)) && !skipped('area:' + T(b).slice(0, 20)));
+    if (areas[0]) { skipFor('area:' + T(areas[0]).slice(0, 20), 20000); areas[0].click(); return true; }
+    return false;
   }
 
   const GATHER = /Woodcutting|Fishing|Mining|Thieving|Exploring/;
   function bestXpChoice() {
-    let best = null;
+    const cands = [];
     for (const [skill, sv] of Object.entries(st.survey)) {
       for (const r of sv.rows) {
         if (!(r.state === 'start' || r.state === 'running') || !r.xp || !r.secs) continue;
         const processing = !GATHER.test(skill);
         if (processing && (r.noInput || (r.inputs != null && r.inputs < 20))) continue; // needs a stock of inputs
         const key = skill.toUpperCase() + ': ' + r.name.toUpperCase();
-        const m = measured(key);
-        const nominal = r.xp / r.secs * 3600 * eventMult(skill) * (processing ? 0.85 : 1);
-        const score = m && m.xph > 0 ? m.xph : nominal;
-        if (!best || score > best.score) best = { skill, name: r.name, score, nominal, measured: m ? m.xph : null };
+        const m = measured(key), ev = eventMult(skill);
+        const nominal = r.xp / r.secs * 3600 * ev * (processing ? 0.85 : 1);
+        cands.push({ kind: 'skill', skill, name: r.name, score: m && m.xph > 0 ? m.xph : nominal, basis: m && m.xph > 0 ? 'measured' : `${r.xp} XP / ${r.secs}s${ev !== 1 ? ' × event ' + ev.toFixed(2) : ''}${processing ? ' × 0.85 input upkeep' : ''}` });
       }
     }
-    return best;
+    // combat: only targets your food can sustain for ~30 minutes (Auto-Heal eats food)
+    for (const c of st.combat || []) {
+      if (c.food > Math.max(10, (st.food || 0) * 2)) continue;
+      const m = measured('COMBAT: ' + c.name.toUpperCase());
+      cands.push({ kind: 'combat', skill: 'Combat', name: c.name, score: m && m.xph > 0 ? m.xph : c.xph, basis: m && m.xph > 0 ? 'measured' : `game estimate, ${c.food} food/h` });
+    }
+    cands.sort((a, b) => b.score - a.score);
+    st.cands = cands.slice(0, 4).map(c => `${c.skill} · ${c.name} ${Math.round(c.score).toLocaleString()} XP/h (${c.basis})`);
+    return cands[0] || null;
   }
   function runChoice(c, why) {
     if (!c) return false;
+    if (c.kind === 'combat') return runCombat(c, why);
     if (runningItem(c.name)) return false;
     if (openSkill() !== c.skill) { goSkill(c.skill); return true; }
     const r = rowNamed(c.name);
@@ -480,6 +583,7 @@
     if (!isIdle() && a && a.item.toLowerCase() === c.name.toLowerCase()) return false;
     if (!isIdle() && st.choiceAt && now() - st.choiceAt < 5 * 60000) return false;
     st.task = `Best XP/h: ${c.skill} · ${c.name}`;
+    decide(`Max XP picked ${c.skill} · ${c.name}`, st.cands);
     return runChoice(c, 'Max XP');
   }
   function goldJob() {
@@ -512,25 +616,38 @@
     return true;
   }
   const skillShare = sk => { let tot = 0, mine = 0; for (const [k, v] of Object.entries(st.act)) { tot += v.ms; if (k.startsWith(sk.toUpperCase())) mine += v.ms; } return tot ? mine / tot : 0; };
+  // Return on investment: estimated XP-equivalent gained over the next 72 hours of play, per coin or gem.
+  // Coin and gem purchases are ranked separately; neither currency is ever converted into the other.
+  const HORIZON = 72;
   function upgradeList() {
+    const xph = Math.max(5000, rate(1) || 0), br = st.breakdown || {}, tot = Object.values(br).reduce((a, b) => a + b, 0) || 1;
+    const idle = Math.max(0.03, (br.idle || 0) / tot), quest = (br.quest || 0) / tot;
+    const share = sk => Math.max(0.05, skillShare(sk));
     const L = [
-      { name: 'Ultimate Backup', cur: 'coins', base: 90 },
-      { name: 'Offline time +1h', cur: 'coins', base: 70 },
-      { name: "Thomas's Seasoned Flame", cur: 'coins', base: 30 * (0.3 + skillShare('Firemaking')) },
-      { name: 'Double Feathers', cur: 'coins', base: 15 },
-      { name: 'Offline time +1h', cur: 'gems', base: 75 },
-      { name: 'All Quests Active', cur: 'gems', base: /quest|hybrid|gems/.test(S.mode) ? 85 : 40 },
-      { name: 'Axe Upgrades', cur: 'gems', base: 60 * (0.2 + skillShare('Woodcutting')) },
-      { name: "Keith's Steady Hands", cur: 'gems', base: 35 }
+      { name: 'Ultimate Backup', cur: 'coins', gain: idle * xph * HORIZON * 1.5, note: `you were idle ${Math.round(idle * 100)}% of the time (offline idle counts too)` },
+      { name: 'Offline time +1h', cur: 'coins', gain: xph * 3, note: '+1 h of offline progress per day, about 3 h over 72 h' },
+      { name: "Thomas's Seasoned Flame", cur: 'coins', gain: share('Firemaking') * xph * HORIZON * 0.02, note: 'small Firemaking XP bonus' },
+      { name: 'Double Feathers', cur: 'coins', gain: share('Fishing') * xph * HORIZON * 0.01, note: 'saves bait coins' },
+      { name: 'Offline time +1h', cur: 'gems', gain: xph * 3, note: '+1 h of offline progress per day' },
+      { name: 'All Quests Active', cur: 'gems', gain: Math.max(0.15, quest) * xph * HORIZON * 0.3, note: 'quests progress together; story and event quests pay gems' },
+      { name: 'Axe Upgrades', cur: 'gems', gain: share('Woodcutting') * xph * HORIZON * 0.053, note: '−5% woodcutting time per axe' },
+      { name: "Keith's Steady Hands", cur: 'gems', gain: 0.03 * xph * HORIZON, note: 'failed processing keeps materials' }
     ];
-    // skill gloves (+5% XP) for the skill the bot trains most
     const top = ['Woodcutting', 'Fishing', 'Mining', 'Cooking', 'Firemaking', 'Smithing', 'Thieving', 'Exploring'].sort((a, b) => skillShare(b) - skillShare(a))[0];
-    if (skillShare(top) > 0.25) L.push({ name: top + ' Gloves', cur: 'gems', base: 55 });
+    if (skillShare(top) > 0.2) L.push({ name: top + ' Gloves', cur: 'gems', gain: skillShare(top) * xph * HORIZON * 0.05, note: `+5% ${top} XP (your most-trained skill)` });
     return L;
   }
   function shopJob() {
     if (page() !== 'shop') { nav('SHOP'); return true; }
-    const free = btn(/^Free$/, mainEl()); if (free) { st.buyAt = now(); press(free, 'Claiming free upgrade'); return true; }
+    const m = mainEl();
+    const free = btn(/^Free$/, m); if (free) { st.buyAt = now(); press(free, 'Claiming free upgrade'); return true; }
+    // daily gem claim (Shop → Daily, appears at total level 200)
+    if (S.earnGems && !skipped('dailyclaim')) {
+      const tab = btns(m).find(b => /^Daily\b/.test(T(b)) && !/Quest/.test(T(b)));
+      if (tab && !st.dailyTabbed) { st.dailyTabbed = true; tab.click(); return true; }
+      const c = btn(/^Claim\b/, m); if (c && st.dailyTabbed) { press(c, 'Claimed daily shop reward'); skipFor('dailyclaim', 3 * 3600000); st.dailyTabbed = false; return true; }
+      if (st.dailyTabbed) { st.dailyTabbed = false; skipFor('dailyclaim', 3 * 3600000); const all = btns(m).find(b => T(b) === 'All'); if (all) { all.click(); return true; } }
+    }
     if (st.shopTry && now() - st.shopTry.at > 3000) { skipFor('shop:' + st.shopTry.name + st.shopTry.cur, 3600000); st.shopTry = null; }
     const opts = [];
     for (const u of upgradeList()) {
@@ -539,15 +656,24 @@
       const card = shopCard(u.name); if (!card || !meetsNeeds(card)) continue;
       const b = u.cur === 'coins' ? coinBtn(card) : gemBtn(card); if (!b) continue;
       const cost = price(b); if (!cost) continue;
-      opts.push({ ...u, b, cost, score: u.base / Math.log10(cost + 10) });
+      opts.push({ ...u, b, cost, roi: u.gain / cost });
     }
-    opts.sort((a, b) => b.score - a.score);
-    for (const o of opts) {
-      const have = o.cur === 'coins' ? coins() - S.coinReserve : gems() - S.gemReserve;
-      if (o.cost <= have) { st.buyAt = now(); st.shopTry = { name: o.name, cur: o.cur, at: now() }; if (st.goal && st.goal.name === o.name) st.goal = null; press(o.b, `Buying ${o.name} (${o.cost.toLocaleString()} ${o.cur})`); return true; }
+    st.goal = null; st.shopWhy = [];
+    for (const cur of ['coins', 'gems']) {
+      const list = opts.filter(o => o.cur === cur).sort((a, b) => b.roi - a.roi); if (!list.length) continue;
+      const have = cur === 'coins' ? coins() - S.coinReserve : gems() - S.gemReserve;
+      const best = list[0], afford = list.filter(o => o.cost <= have);
+      // buy the best if affordable; otherwise an affordable one that's at least 60% as good; otherwise save for the best
+      const pick = best.cost <= have ? best : afford.find(o => o.roi >= best.roi * 0.6);
+      st.shopWhy.push(...list.slice(0, 3).map(o => `${o.name} (${cur}): ${Math.round(o.gain).toLocaleString()} XP-eq / ${o.cost.toLocaleString()} = ${o.roi.toFixed(2)} per ${cur === 'coins' ? 'coin' : 'gem'} — ${o.note}`));
+      if (pick) {
+        st.buyAt = now(); st.shopTry = { name: pick.name, cur, at: now() };
+        decide(`Bought ${pick.name}: best return on ${cur} you can afford`, st.shopWhy);
+        press(pick.b, `Buying ${pick.name} (${pick.cost.toLocaleString()} ${cur})`); return true;
+      }
+      if (!st.goal || cur === 'coins') st.goal = { name: best.name, price: best.cost + (cur === 'coins' ? S.coinReserve : S.gemReserve), cur };
     }
-    st.goal = opts[0] ? { name: opts[0].name, price: opts[0].cost + (opts[0].cur === 'coins' ? S.coinReserve : S.gemReserve), cur: opts[0].cur } : null;
-    if (st.goal) diag('shop', 'saving for', st.goal);
+    if (st.goal) diag('shop', 'saving for', { goal: st.goal, ranking: st.shopWhy });
     return false;
   }
 
@@ -560,7 +686,7 @@
     st.stuck.since = now(); st.stuck.tries = now() - st.stuck.last < 15 * 60000 ? st.stuck.tries + 1 : 1; st.stuck.last = now();
     diag('stuck', 'no progress', { idle: isIdle(), tries: st.stuck.tries, gstack: st.gstack.map(g => g.item), objective: st.objective && st.objective.text });
     if (st.stuck.tries >= 4) { S.on = false; save(); log('Stuck 4 times in 15 min — paused. Export the log and send it.'); return true; }
-    st.gstack = []; st.objective = null; st.train = null; st.timers = {};
+    st.gstack = []; st.objective = null; st.train = null; st.timers = {}; st.surveying = st.combatSurveying = st.inShop = st.inNews = st.inEvents = false; st.surveyIdx = 0; st.surveyStart = 0;
     const x = overlays().map(o => btns(o).find(b => b.getAttribute('aria-label') === 'Close') || btn(/^(Close|Cancel|Later)$/, o)).find(Boolean);
     if (x) x.click();
     log('Stuck — recovering (try ' + st.stuck.tries + ')');
@@ -601,7 +727,8 @@
     if (S.earnGems && /gems|hybrid/.test(S.mode) && canNav('NEWS') && (st.inNews || due('news', 30 * 60000))) { st.inNews = newsJob(); if (st.inNews) return; }
     if ((S.spendCoins || S.spendGems) && canNav('SHOP') && (st.inShop || due('shop', 10 * 60000))) { st.inShop = shopJob(); if (st.inShop) return; }
     if (/maxxp|hybrid|gold/.test(S.mode) && canNav('EVENTS') && (st.inEvents || due('events', 15 * 60000))) { st.inEvents = eventsJob(); if (st.inEvents) return; }
-    if (/maxxp|hybrid|gold|gems/.test(S.mode) && (st.surveying || due('survey', 20 * 60000))) { st.surveying = surveyJob(); if (st.surveying) { st.task = 'Surveying skills for XP rates'; return; } }
+    if (/maxxp|hybrid|gold|gems/.test(S.mode) && (st.surveying || due('survey', 20 * 60000))) { st.surveying = surveyJob(); if (st.surveying) { st.task = `Surveying skills for XP rates (${st.surveyIdx + 1}/${Object.keys(st.levels).length || '?'})`; return; } }
+    if (/maxxp|hybrid|gold/.test(S.mode) && canNav('COMBAT') && (st.combatSurveying || due('combatsurvey', 20 * 60000))) { st.combatSurveying = combatSurveyJob(); if (st.combatSurveying) { st.task = 'Checking combat targets'; return; } }
 
     if (st.train) {
       const t = st.train, lv = skillLevel(t.skill);
@@ -610,6 +737,7 @@
         st.train = null; st.cont = null; st.timers.questcheck = 0; st.pendingResume = true;
       } else {
         st.task = `Training ${t.skill}${t.level ? ` to Lv. ${t.level}` : ''} for "${t.quest || 'the quest'}"${lv != null ? ` (now Lv. ${lv})` : ''}`;
+        decide(`Quest step "${t.quest}" is locked behind ${t.skill} Lv. ${t.level || '?'}; training its best activity first`);
         grindJob(t.skill); return;
       }
     }
@@ -647,6 +775,9 @@
       session: { minutes: Math.round((now() - st.t0) / 60000), xpPerHour: rate(1), coinsPerHour: rate(2), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), xpPerHour: v.ms ? Math.round(v.xp / (v.ms / 3.6e6)) : 0, coinsPerHour: v.ms ? Math.round(v.coins / (v.ms / 3.6e6)) : 0 }])),
       events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp })) },
+      tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
+      timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
+      currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
       anomalies: st.diag.filter(d => d.type === 'anomaly'), log: st.diag.slice(-250)
     };
     return JSON.stringify(rep, null, 1);
@@ -665,7 +796,7 @@
   }
 
   // ---------- panel (middle right, collapsible) ----------
-  const css = `#dsb4{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:2147483646;width:220px;max-height:84vh;overflow:auto;font:12px/1.35 -apple-system,system-ui,sans-serif;color:#f1e4c3;background:rgba(18,12,7,.96);border:1px solid #b8892a;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.65);-webkit-user-select:none;user-select:none}
+  const css = `#dsb4{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:2147483646;width:220px;max-height:80vh;max-height:calc(100dvh - 150px);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;font:12px/1.35 -apple-system,system-ui,sans-serif;color:#f1e4c3;background:rgba(18,12,7,.96);border:1px solid #b8892a;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.65);-webkit-user-select:none;user-select:none}
 #dsb4 *{box-sizing:border-box}
 #dsb4 .hd{display:flex;align-items:center;gap:6px;padding:8px 8px 7px 10px;border-bottom:1px solid #3a2a12}
 #dsb4 .hd b{font-size:13px;white-space:nowrap}#dsb4 .hd em{white-space:nowrap;font-style:normal;font-size:9px;color:#1e1406;background:#e8b83a;border-radius:4px;padding:1px 4px}#dsb4 .md{flex:1;color:#b9a77f;font-size:11px;text-align:right;white-space:nowrap}
@@ -682,6 +813,11 @@
 #dsb4 button.on{background:#2c4f22;border-color:#5f9a44}#dsb4 button.no{background:#4f2222;border-color:#9a4444}
 #dsb4 .row{display:flex;gap:5px;margin-top:5px;align-items:center}#dsb4 .row label{flex:1;font-size:11px;color:#c9b791}#dsb4 .row input{width:84px;min-height:30px;font:16px/1 -apple-system;color:#f1e4c3;background:#1d150b;border:1px solid #5e4519;border-radius:7px;padding:0 6px;text-align:right}
 #dsb4 .log{margin-top:8px;font-size:10.5px;color:#9d8c68;white-space:pre-line}
+#dsb4 .why{margin-top:3px;font-size:10.5px;color:#b9a77f}
+#dsb4 .bd3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:6px}#dsb4 .bd3 button{min-height:32px;font-size:11px;padding:0 3px}
+#dsb4 .brk{display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:5px;background:#2c2010}#dsb4 .brk i{display:block;height:100%}
+#dsb4 .lg{font-size:10px;color:#a8946a;margin-top:3px}
+#dsb4.open .sx{display:none}
 #dsb4 .hide{display:none}
 #dsb4.min{width:auto;border-radius:12px 0 0 12px;right:0}#dsb4.min .bd,#dsb4.min .md,#dsb4.min b,#dsb4.min em{display:none}#dsb4.min .hd{border:0;padding:10px 8px}`;
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
@@ -689,24 +825,23 @@
   P.innerHTML = `<div class="hd"><span class="dot"></span><b>DS Bot</b><em>v4 beta</em><span class="md" data-f="md"></span><button data-a="min">–</button></div>
 <div class="bd">
 <div class="sec"><div class="k">Doing now</div><div class="big" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="sub" data-f="actsub"></div></div>
-<div class="sec"><div class="k">Bot task</div><div class="task" data-f="task"></div></div>
+<div class="sec"><div class="k">Bot task</div><div class="task" data-f="task"></div><div class="why" data-f="why"></div></div>
 <div class="sec" data-f="qsec"><div class="k" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div>
-<div class="sec"><div class="k">This session · <span data-f="dur"></span></div><div class="stats" data-f="stats"></div></div>
-<div class="sec" data-f="gsec"><div class="k">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div>
+<div class="sec sx"><div class="k">This session · <span data-f="dur"></span></div><div class="stats" data-f="stats"></div><div class="brk" data-f="brk"></div><div class="lg" data-f="lg"></div></div>
+<div class="sec sx" data-f="gsec"><div class="k">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div>
 <select data-a="mode"><option value="hybrid">Hybrid (XP + gems)</option><option value="maxxp">Max XP</option><option value="gems">Gem Farming</option><option value="quest">Quest Mode</option><option value="gold">Gold Farming (beta)</option><option value="grind">Manual Grind</option></select>
 <div class="grid"><button data-a="on"></button><button data-a="drawer">Settings</button></div>
 <div data-f="drawer">
-<div class="grid"><button data-a="spendCoins">Spend coins</button><button data-a="spendGems">Spend gems</button><button data-a="earnGems">Earn gems</button><button data-a="respectAuto">Respect auto</button><button data-a="wake">Screen on</button><button data-a="skill">Grind this skill</button></div>
+<div class="bd3"><button data-a="spendCoins">Spend coins</button><button data-a="spendGems">Spend gems</button><button data-a="earnGems">Earn gems</button><button data-a="respectAuto">Respect auto</button><button data-a="wake">Screen on</button><button data-a="skill">Grind skill</button></div>
 <div class="row"><label>Keep coins</label><input data-i="coinReserve" inputmode="numeric"></div>
 <div class="row"><label>Keep gems</label><input data-i="gemReserve" inputmode="numeric"></div>
 <div class="row"><button data-a="g-">−</button><label style="text-align:center" data-f="gs"></label><button data-a="g+">+</button></div>
-<div class="grid"><button data-a="export">Export log</button><button data-a="showLog">Show log</button></div>
+<div class="bd3"><button data-a="export">Export</button><button data-a="showLog">Log</button><button data-a="drawer">Done</button></div>
 </div>
 <div class="log" data-f="log"></div></div>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
   const set = (n, v) => { const e = F(n); if (e && e.textContent !== v) e.textContent = v; };
   const pct = (a, b) => Math.max(0, Math.min(100, b ? a / b * 100 : 0)).toFixed(0) + '%';
-  const nice = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   const short = n => n == null || isNaN(n) ? '—' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : Math.abs(n) >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString();
   let minimized = false;
   P.querySelectorAll('[data-i]').forEach(i => { i.value = S[i.dataset.i]; i.addEventListener('change', () => { S[i.dataset.i] = Math.max(0, num(i.value)); i.value = S[i.dataset.i]; save(); }); });
@@ -722,7 +857,9 @@
     set('act', isIdle() ? 'Idle' : a ? nice(a.skill) + ' · ' + nice(a.item) : 'Working');
     F('actbar').style.width = isIdle() ? '0%' : p + '%';
     const m = a && measured(a.key);
-    set('actsub', isIdle() ? 'Nothing running' : [left, m ? short(m.xph) + ' XP/h measured' : ''].filter(Boolean).join(' · '));
+    const eta = levelEta();
+    set('actsub', isIdle() ? 'Nothing running' : [left, m ? short(m.xph) + ' XP/h' : '', eta ? `${eta.sk} ${eta.lvl} in ${eta.mins >= 60 ? Math.floor(eta.mins / 60) + 'h ' + (eta.mins % 60) + 'm' : eta.mins + 'm'}` : ''].filter(Boolean).join(' · '));
+    set('why', st.why && S.on ? 'Why: ' + st.why.text : '');
     set('task', !S.on ? 'Paused — tap Start bot' : st.task || '…');
     const o = st.objective, q = st.qinfo;
     const showO = o && o.text && o.src !== 'xp', showQ = q && q.obj;
@@ -736,8 +873,13 @@
     const s = st.stats || {}, xph = rate(1), cph = rate(2);
     const mins = Math.round((now() - st.t0) / 60000);
     set('dur', mins >= 60 ? Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm' : mins + 'm');
-    const html = `<span>XP/h</span><b>${xph == null ? '—' : short(xph)}</b><span>Levels</span><b>+${(s.lv || 0) - (s.lv0 || 0)}</b><span>Gems</span><b>+${short(s.gIn || 0)} / −${short(s.gOut || 0)}</b><span>Coins</span><b>+${short(s.cIn || 0)} / −${short(s.cOut || 0)}</b><span>Coins/h</span><b>${cph == null ? '—' : short(cph)}</b>`;
+    const html = `<span>XP/h</span><b>${xph == null ? '—' : short(xph)}</b><span>Levels</span><b>+${(s.lv || 0) - (s.lv0 || 0)}</b><span>Gems</span><b>+${short(s.gIn || 0)} / −${short(s.gOut || 0)}</b><span>Coins</span><b>+${short(s.cIn || 0)} / −${short(s.cOut || 0)}</b><span>Coins/h</span><b>${cph == null ? '—' : short(cph)}</b><span>Tracking</span><b>${s.src === 'game' ? 'exact' : 'from screen'}</b>`;
     const se = F('stats'); if (se.innerHTML !== html) se.innerHTML = html;
+    const br = st.breakdown || {}, tot = Object.values(br).reduce((x, y) => x + y, 0);
+    const COL = { quest: '#e8b83a', training: '#6fae4f', gathering: '#5b8fd1', idle: '#8a3b3b' };
+    const bh = tot ? Object.entries(COL).map(([k, c]) => `<i style="width:${(100 * (br[k] || 0) / tot).toFixed(1)}%;background:${c}"></i>`).join('') : '';
+    const be = F('brk'); if (be.innerHTML !== bh) be.innerHTML = bh;
+    set('lg', tot ? Object.keys(COL).filter(k => br[k]).map(k => `${k[0].toUpperCase() + k.slice(1)} ${Math.round(100 * br[k] / tot)}%`).join(' · ') : '');
     const g = st.goal, have = g ? (g.cur === 'gems' ? gems() : coins()) : 0;
     F('gsec').classList.toggle('hide', !g);
     if (g) { set('goal', `${g.name} · ${short(have)} / ${short(g.price)} ${g.cur}`); F('gbar').style.width = pct(have, g.price); }
@@ -745,7 +887,7 @@
     for (const k of ['spendCoins', 'spendGems', 'earnGems', 'respectAuto', 'wake', 'showLog']) A(k).className = S[k] ? 'on' : '';
     A('skill').className = S.mode === 'grind' ? 'on' : '';
     A('drawer').className = S.drawer ? 'on' : '';
-    F('drawer').classList.toggle('hide', !S.drawer);
+    F('drawer').classList.toggle('hide', !S.drawer); P.classList.toggle('open', !!S.drawer);
     set('gs', `Gather ${S.gatherSecs}s`);
     set('log', S.showLog ? st.logs.join('\n') : st.logs.slice(0, 2).join('\n'));
   }
