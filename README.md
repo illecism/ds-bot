@@ -6,13 +6,13 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
-| 4.1.3 | Recommended (dailies include past days) | [`loaders/v4.1.3.txt`](loaders/v4.1.3.txt) |
+| 4.1.3 | Stable (promoted by project owner; iPhone validation of 4.1.3 pending) | [`loaders/v4.1.3.txt`](loaders/v4.1.3.txt) |
 | 4.1.2 | Previous hotfix | [`loaders/v4.1.2.txt`](loaders/v4.1.2.txt) |
-| 4.1.1 | Previous hotfix | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |
+| 4.1.1 | Known working iPhone rollback | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |
 | 4.1.0 | Superseded (idle on phones with Smaller icons) | [`loaders/v4.1.0.txt`](loaders/v4.1.0.txt) |
 | 4.0.1 | Previous beta | [`loaders/v4.0.1.txt`](loaders/v4.0.1.txt) |
 | 4.0.0 | First V4 beta (rollback) | [`loaders/v4.0.0.txt`](loaders/v4.0.0.txt) |
-| 3.0.0 | Stable | [`loaders/v3.0.0.txt`](loaders/v3.0.0.txt) |
+| 3.0.0 | Legacy stable rollback | [`loaders/v3.0.0.txt`](loaders/v3.0.0.txt) |
 
 Each loader is a short bookmarklet pinned to one release's exact commit on jsDelivr (see [RELEASES.md](RELEASES.md)), so a bookmark never picks up untested changes. To downgrade, use another version's loader. Reload the game page before switching versions.
 
