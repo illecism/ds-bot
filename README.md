@@ -6,8 +6,10 @@ Auto-play bookmarklet for [DragonScape Idle](https://dragonscapeidle.com), built
 
 | Version | Status | Loader (paste as a Safari bookmark address) |
 |---|---|---|
-| 4.1.0 | Beta, in testing | [`loaders/v4.1.0.txt`](loaders/v4.1.0.txt) |
+| 4.1.1 | Hotfix beta, in testing | [`loaders/v4.1.1.txt`](loaders/v4.1.1.txt) |
+| 4.1.0 | Superseded (idle on phones with Smaller icons) | [`loaders/v4.1.0.txt`](loaders/v4.1.0.txt) |
 | 4.0.1 | Previous beta | [`loaders/v4.0.1.txt`](loaders/v4.0.1.txt) |
+| 4.0.0 | First V4 beta (rollback) | [`loaders/v4.0.0.txt`](loaders/v4.0.0.txt) |
 | 3.0.0 | Stable | [`loaders/v3.0.0.txt`](loaders/v3.0.0.txt) |
 
 Each loader is a short bookmarklet pinned to one release's exact commit on jsDelivr (see [RELEASES.md](RELEASES.md)), so a bookmark never picks up untested changes. To downgrade, use another version's loader. Reload the game page before switching versions.
@@ -17,7 +19,7 @@ If a loader can't reach jsDelivr, every version also has a self-contained bookma
 ## Install on iPhone
 
 1. Open the loader file for the version you want and copy its whole contents.
-2. In Safari, bookmark any page and name it after the version, for example `DS Bot 4.1.0`.
+2. In Safari, bookmark any page and name it after the version, for example `DS Bot 4.1.1`.
 3. Edit that bookmark and replace its address with the copied text.
 4. Open dragonscapeidle.com, load your game, then tap the bookmark from the address bar or your bookmarks.
 
