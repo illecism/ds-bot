@@ -1,0 +1,3 @@
+# 4.5.8 beta — fishing requirements reporting
+
+Phase 1 of requirements manager: build-matched reference for seven fish, row-local tool and three bait counts when visible, explicit missing worm/feather/tool statuses, unknown on ambiguous evidence, story prerequisite display and export. Reference is based on supplied build 2.154.0 research and phone screenshots; not independently validated in DOM. Last observed row is a snapshot, not live stock. No new gameplay actions, automatic purchases, or changes to existing action selection; no automatic seasonal execution. Does not implement other skills' requirement readers. 20 synthetic assertions passed, source/dist syntax and bookmarklet encoding passed; live Safari/full suite pending. Stable unchanged.
