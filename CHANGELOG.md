@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.5.1-beta (2026-12-11)
+- Separate completed and claimed board counts, add review states and claim-label observations.
+- Separate observed gem gains by context; add copy confirmation and bounded banner evidence.
+- Mobile acceptance still pending.
+
 ## 4.5.0-beta (2026-12-11)
 - Add customizable advisory priorities for events, unlocks, rewards and training.
 - Rank only recent observations; export recommendations and validated board summary.

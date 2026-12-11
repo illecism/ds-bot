@@ -1,0 +1,10 @@
+const fs=require('node:fs');const s=fs.readFileSync('src/dsbot-v4.js','utf8');const snippet=s.slice(s.indexOf('  const MILESTONES ='),s.indexOf('  function syncBoardWeek('))+s.slice(s.indexOf('  function gemAttribution('),s.indexOf('  function sample()'));
+const {completedCounts,milestoneReview,milestoneIdentity,gemAttribution}=new Function(snippet+';return {completedCounts,milestoneReview,milestoneIdentity,gemAttribution}')();
+let n=0;function eq(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify({a,b}));n++}
+const t=Date.UTC(2026,11,11,21),days=Array.from({length:7},(_,i)=>({unlocksAtUtc:new Date(Date.UTC(2026,11,7+i,9)).toISOString(),quests:Array.from({length:6},(_,j)=>({claimed:i*6+j<23,currentAmount:i*6+j<29?10:0,targetAmount:10}))}));
+const c=completedCounts(days,t),b={flags:[true,true,false,false,false],countConsistent:true,completion:c};
+eq(c,{claimed:23,ready:6,completed:29,pct:69});eq(milestoneReview(b,20,69),'claimed');eq(milestoneReview(b,60,69),'completed threshold; verify chest');eq(milestoneReview(b,60,54),'progress conflict');eq(milestoneReview(b,80,69),'not reached');eq(milestoneReview(null,60,69),'unknown');
+eq(milestoneIdentity('Claim! 40','Claim 40 Gems','50%').marker.threshold,60);eq(milestoneIdentity('Claim!','40 Gems','50%').marker.threshold,60);eq(milestoneIdentity('Claim!','Claim 40 Gems','70%'),null);eq(milestoneIdentity('60% 40','Claim 60 Gems','50%'),null);eq(milestoneIdentity('Claim!','','50%'),null);
+eq(gemAttribution(500,null,true,true),{rewardWindow:0,otherObserved:500,unobserved:0});eq(gemAttribution(10,{},true,true),{rewardWindow:10,otherObserved:0,unobserved:0});eq(gemAttribution(500,null,false,true),{rewardWindow:0,otherObserved:0,unobserved:500});eq(gemAttribution(-5,null,true,true),{rewardWindow:0,otherObserved:0,unobserved:0});eq(gemAttribution(10,{},true,false),{rewardWindow:0,otherObserved:0,unobserved:10});
+
+console.log(n+' mobile QA cases passed');

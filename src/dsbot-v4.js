@@ -1,4 +1,4 @@
-/* DS Bot v4.5.0 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.1 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.0-beta';
+  const VERSION = '4.5.1-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: true, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -273,7 +273,7 @@
       ready+=qs.filter(q=>!q.claimed&&q.currentAmount>=q.targetAmount).length;
       remaining+=qs.filter(q=>!q.claimed).length;
     }
-    const milestones=MILESTONES.filter((m,i)=>b.flags[i]===false&&b.claimed>=m.need).map(m=>m.threshold);
+    const milestones=MILESTONES.filter((m,i)=>b.flags[i]===false&&(b.completion?b.completion.completed:b.claimed)>=m.need).map(m=>m.threshold);
     return {at:t,weekId:b.weekId,ready,remaining,milestones};
   }
   function advisorPlan(input,prefs,t) {
@@ -296,7 +296,7 @@
     }
     if(prefs.advisorRewards&&fresh(board)){
       if(board.ready>0)add('rewards','Review '+board.ready+' completed daily '+(board.ready===1?'quest':'quests'),'Unclaimed completion observed on '+board.weekId+'. Confirm rewards on the board.',88);
-      if(board.milestones.length)add('rewards','Review milestone rewards',board.milestones.join('%, ')+'% reached and unclaimed in observed state. Verify visible chest.',89);
+      if(board.milestones.length)add('rewards','Review milestone rewards',board.milestones.join('%, ')+'% completion threshold observed; verify visible chest before claiming.',89);
       if(board.remaining>board.ready)add('rewards','Review unfinished daily quests',(board.remaining-board.ready)+' unfinished unlocked quests in '+board.weekId+'.',55);
     }
     if(prefs.advisorUnlocks&&fresh(knowledge)&&knowledge.referenceMatches){
@@ -318,7 +318,8 @@
     const state=screenState(t,!!document.getElementById('boot-screen'));
     const g=gameState();
     const tabs=m?[...m.querySelectorAll('button[role="tab"]')].filter(vis).map(b=>({label:(b.getAttribute('aria-label')||T(b)).slice(0,100),selected:b.getAttribute('aria-selected')==='true'})).filter(x=>x.label).slice(0,16):[];
-    const activeBanner=btns().filter(b=>!b.closest('main')).map(b=>activityEvidence(b.getAttribute('aria-label'))).find(Boolean)||null;
+    const bannerCandidates=btns().filter(b=>!b.closest('main')).map(b=>(b.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim()).filter(x=>/^[A-Za-z][A-Za-z' ]{0,30}: .{1,100}Click to open/i.test(x)).slice(0,5);
+    const activeBanner=bannerCandidates.map(activityEvidence).find(Boolean)||null;
     const carryover=/(?:^|\n)\s*Rewards from last week's board\s*(?:\n|$)/i.test(t);
     const pg=page();
     const season=tabs.filter(x=>!/^(?:Quest|Quests|Dailies)$/i.test(x.label));
@@ -331,7 +332,7 @@
       st.boardObservation={at:now(),state,carryover};
     }
     const xpMarkers=m?Array.from(m.querySelectorAll('[data-testid="row-xp"],[data-testid="row-xp-base"],[data-testid="row-success-chance"]')).filter(vis).slice(0,12).map(e=>({id:e.getAttribute('data-testid'),text:T(e).slice(0,45)})):[];
-    st.compatibility={at:now(),state,totalLevel:totalLvl(),activityBanner:activeBanner,xpMarkers,carnival:carnivalSummary(g),build:g&&typeof g.contentVersion==='string'?g.contentVersion:null};
+    st.compatibility={at:now(),state,totalLevel:totalLvl(),activityBanner:activeBanner,bannerCandidates:bannerCandidates.map(x=>x.slice(0,220)),xpMarkers,carnival:carnivalSummary(g),build:g&&typeof g.contentVersion==='string'?g.contentVersion:null};
     if(state!=='boot'){readSeasonal(g,tabs,t,pg,now());st.knowledge=knowledgeSnapshot(g,st.levels,now());st.advisorBoard=advisorBoard(g,now());}
     return st.compatibility;
   }
@@ -532,10 +533,15 @@
     clock.at=Math.max(clock.at,t);clock.hidden=hidden;clock.on=on;
     return clock.totals;
   }
+  function gemAttribution(gain,pending,foreground,sameSource) {
+    if(!Number.isFinite(gain)||gain<=0)return {rewardWindow:0,otherObserved:0,unobserved:0};
+    if(!foreground||!sameSource)return {rewardWindow:0,otherObserved:0,unobserved:gain};
+    return pending?{rewardWindow:gain,otherObserved:0,unobserved:0}:{rewardWindow:0,otherObserved:gain,unobserved:0};
+  }
   function sample() {
     const b = balances(), x = xpTotal(), lv = totalLvl(), a = activity(), t = now(), g = gameState();
     if (!b) { st.sampleGap=true; return; }
-    if (!st.stats) { st.sampleGap=false; st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0, 0, 0, 0]], src: b.src, lv: lv, lt: t, lastOn: !!S.on, cleanMs: 0, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, trainingXP: 0 }; st.breakdown = {}; return; }
+    if (!st.stats) { st.sampleGap=false; st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0, 0, 0, 0]], src: b.src, lv: lv, lt: t, lastOn: !!S.on, cleanMs: 0, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, gemSources:{rewardWindow:0,otherObserved:0,unobserved:0}, trainingXP: 0 }; st.breakdown = {}; return; }
     const s = st.stats, dt = t - (s.lt || t);
     if (b.c > s.lc) s.cIn += b.c - s.lc; else if (b.c < s.lc) s.cOut += s.lc - b.c;
     if (b.g > s.lg) s.gIn += b.g - s.lg; else if (b.g < s.lg) s.gOut += s.lg - b.g;
@@ -545,6 +551,7 @@
     const hidden = document.visibilityState !== 'visible' || !!st.visibilityGap || !!st.sampleGap;
     const foreground = !hidden && dt > 0 && dt <= 5000 && !!S.on && s.lastOn;
     const pending = st.rewardPending;
+    const gs=gemAttribution(b.g-s.lg,pending,foreground,b.src===s.src);for(const k of Object.keys(gs))s.gemSources[k]+=gs[k];
     const source = classifyXP({ delta: dx, dt, previous: s.lastKey, current: currentKey, hidden: !foreground, reward: pending && pending.kind, crossSkill });
     st.visibilityGap = false; st.sampleGap=false;
     if (dx != null) s.xpBuckets[source] = (s.xpBuckets[source] || 0) + dx;
@@ -714,6 +721,13 @@
   }
   // Board schema from the 2.154.0 read-only research report. Copy only selected fields.
   const MILESTONES = [{threshold:20,gems:10,need:9},{threshold:40,gems:20,need:17},{threshold:60,gems:40,need:26},{threshold:80,gems:60,need:34},{threshold:100,gems:100,need:42}];
+  function completedCounts(days,t) {
+    if(!Array.isArray(days)||days.length!==7||!days.every(d=>d&&Number.isFinite(Date.parse(d.unlocksAtUtc))&&Array.isArray(d.quests)&&d.quests.length===6&&d.quests.every(q=>q&&typeof q.claimed==='boolean'&&(q.claimed||Number.isSafeInteger(q.currentAmount)&&q.currentAmount>=0&&Number.isSafeInteger(q.targetAmount)&&q.targetAmount>0))))return null;
+    const unlocked=days.filter(d=>Date.parse(d.unlocksAtUtc)<=t);
+    const claimed=unlocked.reduce((n,d)=>n+d.quests.filter(q=>q.claimed).length,0);
+    const ready=unlocked.reduce((n,d)=>n+d.quests.filter(q=>!q.claimed&&q.currentAmount>=q.targetAmount).length,0);
+    return {claimed,ready,completed:claimed+ready,pct:Math.floor((claimed+ready)*100/42)};
+  }
   function boardSnapshot(g) {
     const b=g&&g.questBoard;
     if(!b||typeof b.weekId!=='string'||!/^\d{4}-W\d{1,2}$/.test(b.weekId)||!Array.isArray(b.milestonesClaimed)||b.milestonesClaimed.length!==5||!b.milestonesClaimed.every(v=>typeof v==='boolean'))return null;
@@ -722,7 +736,8 @@
     const claimed=valid?days.reduce((n,d)=>n+d.quests.filter(q=>q.claimed).length,0):null;
     const reported=g.boardQuestsClaimed;
     const countConsistent=claimed!==null&&(reported==null||(Number.isInteger(reported)&&reported===claimed));
-    return {weekId:b.weekId,flags:b.milestonesClaimed.slice(),claimed,countConsistent,days:valid?days.map(d=>({dayIndex:d.dayIndex,unlocksAtUtc:d.unlocksAtUtc,claimed:d.quests.filter(q=>q.claimed).length})):null};
+    const completion=valid?completedCounts(days,Date.now()):null;
+    return {weekId:b.weekId,flags:b.milestonesClaimed.slice(),claimed,countConsistent,completion,days:valid?days.map(d=>({dayIndex:d.dayIndex,unlocksAtUtc:d.unlocksAtUtc,claimed:d.quests.filter(q=>q.claimed).length})):null};
   }
   function boardMilestone(board,threshold,domStatus,disabled) {
     const i=MILESTONES.findIndex(m=>m.threshold===threshold);
@@ -733,6 +748,25 @@
     if(board.claimed<MILESTONES[i].need)return 'locked';
     if(disabled||domStatus==='unavailable')return 'unavailable';
     return board.flags[i]===false?'claimable':'unknown';
+  }
+  // A candidate review status never grants permission to click a newly discovered control.
+  function milestoneReview(board,threshold,pct) {
+    const i=MILESTONES.findIndex(m=>m.threshold===threshold);
+    if(i<0||!board)return 'unknown';
+    if(board.flags[i]===true)return 'claimed';
+    if(!board.countConsistent||!board.completion)return 'unknown';
+    if(board.completion.completed<MILESTONES[i].need)return 'not reached';
+    return Number.isFinite(pct)&&Math.abs(board.completion.pct-pct)<=1?'completed threshold; verify chest':'progress conflict';
+  }
+  function milestoneIdentity(text,aria,left) {
+    const mm=String(text||'').match(/^(20|40|60|80|100)%\s+(\d+)$/);
+    const label=String(aria||'').match(/^(?:Claim\s+)?(10|20|40|60|100) Gems!?$/i);
+    const byText=mm&&MILESTONES.find(x=>x.threshold===+mm[1]&&x.gems===+mm[2]);
+    const byAria=label&&MILESTONES.find(x=>x.gems===+label[1]);
+    if(mm&&!byText||byText&&byAria&&byText!==byAria)return null;
+    if(byText)return {marker:byText,source:'percent text'};
+    if(byAria&&typeof left==='string'&&left.endsWith('%')&&Math.abs(parseFloat(left)-(MILESTONES.indexOf(byAria)*20+10))<.01)return {marker:byAria,source:'label and position'};
+    return null;
   }
   function syncBoardWeek(board) {
     if(!board)return;
@@ -762,7 +796,7 @@
     const board=boardSnapshot(gameState());
     syncBoardWeek(board);
     const milestones = readMilestones(m, pct, board);
-    st.daily = { rows, pct, at: now(), days: days.map(d => d.label), board, milestones: milestones.map(({btn,...data})=>data) };
+    st.daily = { rows, pct, at: now(), days: days.map(d => d.label), board, milestones: milestones.map(({btn,...data})=>data), milestoneReview:MILESTONES.map(m=>({threshold:m.threshold,status:milestoneReview(board,m.threshold,pct),controlObserved:milestones.some(x=>x.threshold===m.threshold)})) };
     return { rows, pct, days, milestones, board, m };
   }
   // how many known objectives would this item progress? (multi-objective bonus)
@@ -850,14 +884,9 @@
   function readMilestones(m,pct,board) {
     const out=[];
     for(const b of btns(m)) {
-      const mm=T(b).match(/^(20|40|60|80|100)%\s+(\d+)$/);
-      const aria=(b.getAttribute('aria-label')||'').match(/^(10|20|40|60|100) Gems$/i);
-      const byText=mm&&MILESTONES.find(x=>x.threshold===+mm[1]&&x.gems===+mm[2]);
-      const byAria=aria&&MILESTONES.find(x=>x.gems===+aria[1]);
-      if(mm&&!byText || byText&&byAria&&byText!==byAria)continue;
-      const marker=byText||(byAria&&Math.abs(parseFloat(b.style.left)-(MILESTONES.indexOf(byAria)*20+10))<.01&&b.style.left.endsWith('%')?byAria:null);
-      if(!marker)continue;
-      const {threshold,gems}=marker;
+      const identity=milestoneIdentity(T(b),b.getAttribute('aria-label'),b.style.left);
+      if(!identity)continue;
+      const {threshold,gems}=identity.marker;
       const nodes=[b,...b.querySelectorAll('*')].slice(0,100);
       const labels=nodes.flatMap(n=>['aria-label','title','alt','data-state','data-status','data-claimed'].map(a=>{
         const v=n.getAttribute(a);return a==='data-claimed'&&v==='true'?'claimed':v;
@@ -869,8 +898,10 @@
       const goldRing=classes.some(c=>/(?:border|ring)-(?:yellow|amber|gold)-\d+/.test(c));
       const evidence={text:T(b),labels,classes,shapes,greenBadge,hasSmallIcon,goldRing,disabled:b.disabled||b.getAttribute('aria-disabled')==='true'};
       const domStatus=milestoneStatus(evidence,pct,threshold);
-      const status=boardMilestone(board,threshold,domStatus,evidence.disabled);
-      out.push({threshold,gems,status,source:board?'board':'unverified',domStatus,evidence,btn:b});
+      // Keep existing claim eligibility conservative; broaden observation only.
+      const oldLabel=/^\d+ Gems$/i.test(b.getAttribute('aria-label')||'')||/^(20|40|60|80|100)%\s+\d+$/.test(T(b));
+      const status=oldLabel?boardMilestone(board,threshold,domStatus,evidence.disabled):board&&board.flags[MILESTONES.indexOf(identity.marker)]===true?'claimed':'review only';
+      out.push({threshold,gems,status,review:milestoneReview(board,threshold,pct),identity:identity.source,source:board?'board':'unverified',domStatus,evidence,btn:b});
     }
     return out;
   }
@@ -1406,10 +1437,10 @@
     const s = st.stats || {};
     const rep = {
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
-      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
+      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, gemSources:s.gemSources||null, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
       compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only'},
-      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
+      events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       sessionTimeMinutes: Object.fromEntries(Object.entries(st.sessionClock?.totals||{}).map(([k,v])=>[k,+(v/60000).toFixed(2)])),
@@ -1426,13 +1457,14 @@
   }
   function showExport() {
     const txt = exportText();
-    const ok = () => log('Diagnostic log copied');
+    const ok = () => {log('Diagnostic log copied');const b=A('export');if(b){b.textContent='Copied';setTimeout(()=>{if(b.isConnected)b.textContent='Export';},2000);}};
     try { navigator.clipboard.writeText(txt).then(ok, () => overlayText(txt)); } catch (e) { overlayText(txt); }
   }
   function overlayText(txt) {
+    const prior=document.getElementById('dsb4x');if(prior)prior.remove();
     const o = document.createElement('div'); o.id = 'dsb4x';
     o.style.cssText = 'position:fixed;inset:10% 6% auto 6%;z-index:2147483647;background:#120c07;border:1px solid #b8892a;border-radius:12px;padding:10px;color:#f1e4c3;font:12px -apple-system,system-ui';
-    o.innerHTML = '<div style="margin-bottom:6px">Select all and copy this report.</div><textarea style="width:100%;height:50vh;background:#000;color:#ddd;font:11px ui-monospace,Menlo"></textarea><button style="margin-top:6px;min-height:36px;width:100%;background:#2e2112;color:#f1e4c3;border:1px solid #5e4519;border-radius:8px">Close</button>';
+    o.innerHTML = '<div style="margin-bottom:6px">Select all and copy this report.</div><textarea style="width:100%;height:50dvh;background:#000;color:#ddd;font:11px ui-monospace,Menlo"></textarea><button style="margin-top:6px;min-height:36px;width:100%;background:#2e2112;color:#f1e4c3;border:1px solid #5e4519;border-radius:8px">Close</button>';
     o.querySelector('textarea').value = txt; o.querySelector('button').onclick = () => o.remove(); document.body.appendChild(o);
     const ta = o.querySelector('textarea'); ta.focus(); ta.select();
   }
@@ -1450,14 +1482,14 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.0 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.1 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
 <div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
 <div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Hybrid advisor</div><button data-a="observe">Refresh</button></div><div class="muted">Recommendations only. Existing mode priorities above control gameplay.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
 <div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Event companion · read-only. Open each event in the game, then refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
-<div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
+<div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gems in reward windows</span><b data-f="rewardGems"></b></div><div class="row"><span>Other observed gems</span><b data-f="otherGems"></b></div><div class="row"><span>Unobserved gems</span><b data-f="gapGems"></b></div><div class="muted">Other gains may include manual promo codes; source not proven.</div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
   const set = (n,v) => { const e = F(n); v=String(v == null ? '' : v).replace(/\bNaN\b|\bundefined\b|\bnull\b/g,'—'); if(e && e.textContent !== v) e.textContent=v; };
@@ -1519,6 +1551,7 @@
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
     set('task',!S.on?'Paused':st.task||'Getting ready');set('why',st.why?st.why.text:'No decision recorded');
     const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
+    const gs=stat.gemSources||{};set('rewardGems',short(gs.rewardWindow||0));set('otherGems',short(gs.otherObserved||0));set('gapGems',short(gs.unobserved||0));
     const tm=st.sessionClock?.totals||{},fmtTime=v=>((v||0)/60000).toFixed(1)+' min';set('foregroundTime',fmtTime(tm.foreground));set('pausedTime',fmtTime(tm.paused));set('gapTime',fmtTime(tm.suspendedOrUnobserved));
     const o=st.objective,q=st.qinfo,showO=o&&o.text&&o.src!=='xp',showQ=q&&q.obj&&allowsStory(S);F('qsec').classList.toggle('hide',!(showO||showQ));if(showO||showQ){const v=showO?o:{text:q.obj,done:q.done,need:q.need,src:'quest'};set('qtitle',v.src==='daily'?'Daily quest':(q&&q.title)||'Story quest');set('qobj',v.text+' · '+(v.done||0)+' / '+(v.need||'?'));F('qbar').style.width=pct(v.done,v.need);}
     const g=st.goal,have=g?(g.cur==='gems'?gems():coins()):0;F('gsec').classList.toggle('hide',!g);if(g){set('goal',g.name+' · '+short(have)+' / '+short(g.price)+' '+g.cur);F('gbar').style.width=pct(have,g.price);}
