@@ -1,5 +1,11 @@
 # DS Bot changelog
 
+## 4.2.4-beta (2026-12-11)
+- Add read-only Events dashboard and bounded compatibility observations.
+- Wait for boot and board loading; do not interpret absent day tabs as a finished board.
+- Log level context and recognize additional Events headings.
+- No new automated event actions; phone QA pending.
+
 ## 4.2.3-beta (2026-12-11)
 - Read validated weekly board milestone flags and claimed quest counts; skip unknown or conflicting states.
 - Reset milestone guards on observed new week; export game version, layout, board and seasonal observations.

@@ -1,4 +1,4 @@
-/* DS Bot v4.2.3 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.2.4 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.2.3-beta';
+  const VERSION = '4.2.4-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: true, mode: 'hybrid', panelPosition: null, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -64,7 +64,7 @@
     if (b) { b.click(); navFail[name] = 0; return true; }
     const more = btns().find(b => T(b).toUpperCase() === 'MORE' && !b.closest('main')); if (more) more.click();
     navFail[name] = (navFail[name] || 0) + 1;
-    if (navFail[name] > 5) { skipFor('nav:' + name, 10 * 60000); navFail[name] = 0; diag('nav-fail', 'cannot find tab ' + name + ' — skipping it for 10 min', { tabs: navTabs() }); }
+    if (navFail[name] > 5) { skipFor('nav:' + name, 10 * 60000); navFail[name] = 0; diag('nav-fail', 'cannot find tab ' + name + ' — skipping it for 10 min', { tabs: navTabs(), totalLevel: totalLvl() }); }
     return false;
   };
   const canNav = name => !skipped('nav:' + name);
@@ -76,7 +76,7 @@
     const r = st.reach[pg] || (st.reach[pg] = { n: 0, t: now() });
     if (now() - r.t > 60000) { r.n = 0; r.t = now(); }
     if (++r.n > 10) {
-      diag('nav-fail', `could not open the ${pg} page after 10 tries — skipping it for 5 min`, { page: page(), wiki: wikiPath(), tabs: navTabs() });
+      diag('nav-fail', `could not open the ${pg} page after 10 tries — skipping it for 5 min`, { page: page(), wiki: wikiPath(), tabs: navTabs(), totalLevel: totalLvl() });
       log(`Can't open ${pg} — skipping it for 5 min`); skipFor('page:' + pg, 300000); r.n = 0; return null;
     }
     st.navAt = now();
@@ -128,6 +128,48 @@
     return qOn ? 'queue' : false;
   }
 
+  // ---------- bounded, read-only compatibility observations ----------
+  function screenState(text,boot) {
+    if(boot)return 'boot';
+    if(/(?:^|\n)\s*Loading quest board[.…]*\s*(?:\n|$)/i.test(text))return 'board-loading';
+    if(/(?:^|\n)\s*(?:Quest Board Locked|Complete the tutorial to unlock)\s*(?:\n|$)/i.test(text))return 'board-locked';
+    return 'ready';
+  }
+  function eventsHeading(t) {
+    return /(?:^|\n)\s*(?:Featured event|Active Events|No Active Events|Upcoming Events|Also live now)\s*(?:\n|$)/i.test(t);
+  }
+  function eventLines(text) {
+    return String(text||'').split('\n').map(x=>x.trim()).filter(x=>x.length>0&&x.length<=100&&(/^(?:The )?(?:Winter Bake-Off|Elemental Apprenticeship|Air Circle|Fire Circle|Storm Circle)(?:\s*[·–—].*)?$/i.test(x)||/^(?:Ends in|Starts in|your apprenticeship ends in)\s+[\d\s.,a-z]+$/i.test(x)||/^[+-]\d+%\s+[A-Za-z ]+\s+(?:Speed|XP)$/i.test(x)||/^\d+\s*\/\s*\d+\s*(?:quests)?$/i.test(x))).slice(0,24);
+  }
+  function activityEvidence(label) {
+    const v=String(label||'').match(/^([A-Za-z][A-Za-z' ]{0,30}):\s+(.{1,90}?)\s+Click to open\s+.{1,45}?\s+([\d,]+(?:\.\d+)?) XP per hour(?:\s+(\d+(?:\.\d+)?)% success)?(?:\s+([\d,]+)\s+.{1,90}? in your bank)?$/i);
+    if(!v)return null;
+    const xp=Number(v[3].replace(/,/g,'')),chance=v[4]==null?null:Number(v[4]),bank=v[5]==null?null:Number(v[5].replace(/,/g,''));
+    if(!Number.isFinite(xp)||xp<0||chance!==null&&(chance<0||chance>100)||bank!==null&&!Number.isSafeInteger(bank))return null;
+    return {skill:v[1],item:v[2],xpPerHour:xp,successPct:chance,bank};
+  }
+  function observeCompatibility() {
+    const m=mainEl(), t=m?(m.innerText||''):'';
+    const state=screenState(t,!!document.getElementById('boot-screen'));
+    const g=gameState();
+    const tabs=m?[...m.querySelectorAll('button[role="tab"]')].filter(vis).map(b=>({label:(b.getAttribute('aria-label')||T(b)).slice(0,100),selected:b.getAttribute('aria-selected')==='true'})).filter(x=>x.label).slice(0,16):[];
+    const activeBanner=btns().filter(b=>!b.closest('main')).map(b=>activityEvidence(b.getAttribute('aria-label'))).find(Boolean)||null;
+    const carryover=/(?:^|\n)\s*Rewards from last week's board\s*(?:\n|$)/i.test(t);
+    const pg=page();
+    const season=tabs.filter(x=>!/^(?:Quest|Quests|Dailies)$/i.test(x.label));
+    if(pg==='events'||season.some(x=>x.selected)){
+      st.eventObservation={at:now(),page:pg,lines:eventLines(t),tabs:season};
+    }else if(season.length){
+      st.eventObservation={...(st.eventObservation||{}),tabs:season,tabsAt:now()};
+    }
+    if(pg==='dailies'||state==='board-loading'||state==='board-locked'){
+      st.boardObservation={at:now(),state,carryover};
+    }
+    const xpMarkers=m?Array.from(m.querySelectorAll('[data-testid="row-xp"],[data-testid="row-xp-base"],[data-testid="row-success-chance"]')).filter(vis).slice(0,12).map(e=>({id:e.getAttribute('data-testid'),text:T(e).slice(0,45)})):[];
+    st.compatibility={at:now(),state,totalLevel:totalLvl(),activityBanner:activeBanner,xpMarkers,carnival:carnivalSummary(g),build:g&&typeof g.contentVersion==='string'?g.contentVersion:null};
+    return st.compatibility;
+  }
+
   // ---------- page awareness ----------
   function page() {
     const m = mainEl(); if (!m) return '';
@@ -135,7 +177,7 @@
     if (/Daily Quests/.test(t) && /\bDay \d/.test(t)) return 'dailies';
     if (/Quest \d+ of \d+|No Active Quest/.test(t)) return 'quests';
     if (/Search the Shop|Permanent upgrades/.test(t)) return 'shop';
-    if (/Featured event/.test(t)) return 'events';
+    if (eventsHeading(t)) return 'events';
     if (btns(m).some(b => T(b) === 'Contact support') || (btns(m).some(b => T(b) === 'News') && btns(m).some(b => T(b) === 'Inbox'))) return 'news';
     // 4.1.2: combat = the Targets list (Fight buttons or area headers), or Targets on the combat wiki page.
     // "Dungeons" only appears once dungeons unlock, so it is no longer required.
@@ -185,7 +227,7 @@
   // log why something could not be recognised (goes into the export so detection can be fixed from real phones)
   function detectFail(want, why) {
     const key = want + ':' + why; st.failCount[key] = (st.failCount[key] || 0) + 1;
-    if (st.failCount[key] <= 3) diag('detect-fail', `${want}: ${why}`, { wiki: wikiPath(), header: (skillHeader() || {}).name || null, tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs(), main: ((mainEl() || {}).innerText || '').slice(0, 160) });
+    if (st.failCount[key] <= 3) diag('detect-fail', `${want}: ${why}`, { totalLevel: totalLvl(), wiki: wikiPath(), header: (skillHeader() || {}).name || null, tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs(), main: ((mainEl() || {}).innerText || '').slice(0, 160) });
   }
   // current level of a skill: from its page header ("Mining / Lv. 12") or the skill list labels
   function skillLevel(sk) {
@@ -500,6 +542,7 @@
   }
   function readDailies() {
     const m = mainEl(); if (!m) return null;
+    if(screenState(m.innerText||'',false)!=='ready')return null;
     const rows = [], seen = new Set();
     for (const b of btns(m)) {
       if (!/^(Start|Claim|Stop|ACTIVE)$/i.test(T(b))) continue;
@@ -514,6 +557,7 @@
       const t = T(b), cnt = t.match(/(\d+)\/(\d+)/), today = /Today/.test(t);
       return { b, label: t, n: num(t), today, past: !!cnt && !today, done: cnt ? +cnt[1] >= +cnt[2] : false, selected: /border-yellow-500|bg-yellow-900/.test(b.className) };
     });
+    if(!days.length)return null;
     const board=boardSnapshot(gameState());
     syncBoardWeek(board);
     const milestones = readMilestones(m, pct, board);
@@ -633,7 +677,7 @@
   function canTryMilestone(attempts, threshold, pct, status='claimable') { return status==='claimable' && threshold <= pct && !attempts[threshold]; }
   function dailiesJob() {
     { const r = reach('dailies', 'QUESTS', () => { const d = btns(mainEl() || document).find(b => b.getAttribute('aria-label') === 'Dailies' && b.closest('main')); if (d) d.click(); return !!d; }); if (r !== true) { if (r === null) st.dailiesDone = now(); return r === false; } }
-    const d = readDailies(); if (!d) return false;
+    const d = readDailies(); if (!d) { st.task='Waiting for the weekly board'; return false; }
     // claim finished quests and reached milestones
     const c = d.rows.find(r => r.state === 'claim'); if (c) { rewardPress(c.btn, 'Claim daily: ' + c.text, 'dailyWindow', c.gems, c.xp); return true; }
     st.milestoneAttempts = st.milestoneAttempts || {};
@@ -692,6 +736,7 @@
   }
   function eventsJob() {
     { const r = reach('events', 'EVENTS'); if (r !== true) return r === false; }
+    observeCompatibility();
     const t = (mainEl().innerText || '').split('This week')[0];
     const ev = {};
     for (const m of t.matchAll(/([+-]\d+)% (\w+) (Speed|XP)/g)) { const k = m[2]; ev[k] = ev[k] || { speed: 0, xp: 0 }; ev[k][m[3].toLowerCase()] += +m[1] / 100; }
@@ -1050,8 +1095,15 @@
 
   // ---------- main tick ----------
   function tick() {
-    if (!S.on) { sample(); return; }
-    try { sample(); if (st.rewardPending) return; step(); } catch (e) { diag('error', e.message, e.stack && e.stack.slice(0, 300)); log('err: ' + e.message); }
+    try {
+      if(document.getElementById('boot-screen')){st.task='Waiting for game to load';return;}
+      if(due('compatibility',15000))observeCompatibility();
+      if(!S.on){sample();return;}
+      sample(); if(st.rewardPending)return;
+      const state=screenState((mainEl()||{}).innerText||'',false);
+      if(state==='board-loading'){st.task='Waiting for weekly board to load';st.stuck.since=now();st.idleSince=0;return;}
+      step();
+    } catch (e) { diag('error', e.message, e.stack && e.stack.slice(0, 300)); log('err: ' + e.message); }
   }
   const recent = t => t && now() - t < 10 * 60000;
   // keep calling a job every tick while it is navigating/acting; otherwise re-check on a timer
@@ -1147,12 +1199,14 @@
     return Object.fromEntries(['eventId','contributed','personalTiersClaimed','sharedTiersClaimed','sharedTiersReached'].filter(k=>typeof c[k]==='number'||typeof c[k]==='string').map(k=>[k,c[k]]));
   }
   function exportText() {
+    observeCompatibility();
     if (page() === 'dailies') readDailies();
     const s = st.stats || {};
     const rep = {
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
+      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null,
       events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; unknown and reward windows are excluded from activity rates.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
@@ -1185,7 +1239,7 @@
 #dsb4{--bg:#11161b;--surface:#1c232a;--line:#303a43;--muted:#9aa8b4;--accent:#a9d7aa;position:fixed;right:8px;top:50%;transform:translateY(-50%);z-index:2147483646;width:320px;max-width:calc(100vw - 16px);max-height:74vh;max-height:min(74dvh,calc(100dvh - 120px));display:flex;flex-direction:column;overflow:hidden;background:var(--bg);color:#eff3f5;border:1px solid #3d4953;border-radius:16px;box-shadow:0 10px 35px #0009;font:13px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-user-select:none;user-select:none;color-scheme:dark}
 #dsb4 *{box-sizing:border-box}#dsb4 button,#dsb4 input{font:inherit;color:inherit}#dsb4 button{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 10px;min-height:44px;touch-action:manipulation;text-align:center;cursor:pointer}#dsb4 button:focus-visible,#dsb4 input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #dsb4 .hd{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex:none}#dsb4 .brand{flex:1;min-width:0}#dsb4 .brand strong{display:block;font-size:15px;letter-spacing:-.3px}#dsb4 .ver{font-size:10px;color:var(--muted)}#dsb4 .dot{width:9px;height:9px;border-radius:50%;background:#a9d7aa;flex:none}#dsb4.off .dot{background:#d99b97}#dsb4 .hd button{min-width:44px;padding:6px}#dsb4 .pause{color:#d6dfd7}#dsb4 .bd{flex:1;min-height:0;overflow-y:auto;padding:12px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-#dsb4 .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--line);padding:4px;background:var(--bg);flex:none}#dsb4 .tabs button{background:none;border:0;border-radius:8px;font-size:11px;padding:5px 1px;color:var(--muted)}#dsb4 .tabs button.on{background:#25312b;color:var(--accent)}#dsb4 .hide{display:none!important}#dsb4 .page{display:flex;flex-direction:column;gap:12px}#dsb4 .eyebrow{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:650}#dsb4 .heading{font-size:16px;font-weight:650;letter-spacing:-.3px}#dsb4 .muted{font-size:11px;color:var(--muted)}#dsb4 .card{padding:11px;background:var(--surface);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:5px}
+#dsb4 .tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border-top:1px solid var(--line);padding:4px;background:var(--bg);flex:none}#dsb4 .tabs button{background:none;border:0;border-radius:8px;font-size:11px;padding:5px 1px;color:var(--muted)}#dsb4 .tabs button.on{background:#25312b;color:var(--accent)}#dsb4 .hide{display:none!important}#dsb4 .page{display:flex;flex-direction:column;gap:12px}#dsb4 .eyebrow{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);font-weight:650}#dsb4 .heading{font-size:16px;font-weight:650;letter-spacing:-.3px}#dsb4 .muted{font-size:11px;color:var(--muted)}#dsb4 .card{padding:11px;background:var(--surface);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;gap:5px}
 #dsb4 .row{display:flex;justify-content:space-between;align-items:center;gap:8px}#dsb4 .bar{height:5px;background:#364149;border-radius:10px;overflow:hidden;margin:3px 0}#dsb4 .bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s}#dsb4 .metrics{display:grid;grid-template-columns:1fr 1fr;gap:7px}#dsb4 .metric{padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}#dsb4 .metric b{display:block;font-size:19px;letter-spacing:-.6px;font-variant-numeric:tabular-nums}#dsb4 .metric span{font-size:10px;color:var(--muted)}#dsb4 .choices{display:grid;grid-template-columns:1fr 1fr;gap:6px}#dsb4 .choices button{text-align:left;font-weight:600}#dsb4 .choices button small{display:block;font-weight:400;color:var(--muted);font-size:10px}#dsb4 .choices button:first-child{grid-column:1/-1}#dsb4 button.on{background:#24362d;border-color:#6b9a75;color:#c8e7cd}#dsb4 .priority{display:flex;flex-direction:column;gap:6px}#dsb4 .priority button{text-align:left}#dsb4 .priority button small{display:block;color:var(--muted);font-size:11px}#dsb4 .switch{text-align:left;display:flex;align-items:center;justify-content:space-between;gap:9px;width:100%;background:transparent;border:0;border-radius:5px;padding:8px 0}#dsb4 .switch small{display:block;color:var(--muted);font-size:10px}#dsb4 .switch i{width:34px;height:20px;border-radius:12px;background:#3c4650;position:relative;flex:none}#dsb4 .switch i:after{content:'';width:14px;height:14px;position:absolute;top:3px;left:3px;border-radius:50%;background:#c4ccd3}#dsb4 .switch.on i{background:#77ac82}#dsb4 .switch.on i:after{left:17px;background:#102019}#dsb4 .switch.on{background:transparent;border:0;color:inherit}
 #dsb4 input{width:86px;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px;text-align:right;font-size:16px}#dsb4 .log{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;color:#b4c0ca}#dsb4 .primary{background:#b0d9b2;color:#14231a;border-color:#b0d9b2;font-weight:650}#dsb4 .section{border-top:1px solid var(--line);padding-top:9px}#dsb4.min{width:auto;right:0;border-radius:12px 0 0 12px}#dsb4.min .bd,#dsb4.min .tabs,#dsb4.min .brand{display:none}#dsb4.min .hd{border:0;padding:6px;gap:5px}#dsb4.min .hd button{min-width:44px}#dsb4 .subtle{color:var(--muted)}
 #dsb4 .grip{display:flex;align-items:center;justify-content:center;gap:4px;flex:none;width:30px;min-height:44px;touch-action:none;cursor:grab;color:var(--muted);-webkit-touch-callout:none}#dsb4 .grip svg{width:12px;height:20px;flex:none;pointer-events:none}#dsb4 .grip .dot{width:7px;height:7px;pointer-events:none}#dsb4.dragging .grip{cursor:grabbing}#dsb4.dragging{transition:none}#dsb4.min .hd{padding:4px;gap:4px}#dsb4.min .grip{width:28px}#dsb4.min .hd button{min-width:44px}
@@ -1193,15 +1247,15 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.3 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.4 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Training XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
 <div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
 <div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="muted">Seasonal events will be added after their controls are verified.</div></div>
-<div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
+<div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Read-only preview · visit the game's event page to discover more.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
 <div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
-</div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
+</div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
   const set = (n,v) => { const e = F(n); v=String(v == null ? '' : v).replace(/\bNaN\b|\bundefined\b|\bnull\b/g,'—'); if(e && e.textContent !== v) e.textContent=v; };
   const pct = (a,b) => Math.max(0,Math.min(100,b ? a/b*100 : 0)).toFixed(0)+'%';
@@ -1253,7 +1307,7 @@
   const positionObserver=typeof ResizeObserver==='function'?new ResizeObserver(queuePosition):null;
   if(positionObserver)positionObserver.observe(P);
   function stopPosition(){window.removeEventListener('resize',queuePosition);if(vv){vv.removeEventListener('resize',queuePosition);vv.removeEventListener('scroll',queuePosition);}if(positionObserver)positionObserver.disconnect();if(positionFrame)cancelAnimationFrame(positionFrame);}
-  function setTab(t) { if(!['home','modes','settings','logs'].includes(t))return; panelTab=t; P.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('hide',e.dataset.page!==t)); P.querySelectorAll('.tabs [data-tab]').forEach(e=>{const on=e.dataset.tab===t;e.classList.toggle('on',on);e.setAttribute('aria-current',on?'page':'false');}); P.querySelector('.bd').scrollTop=0; }
+  function setTab(t) { if(!['home','modes','events','settings','logs'].includes(t))return; panelTab=t; P.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('hide',e.dataset.page!==t)); P.querySelectorAll('.tabs [data-tab]').forEach(e=>{const on=e.dataset.tab===t;e.classList.toggle('on',on);e.setAttribute('aria-current',on?'page':'false');}); P.querySelector('.bd').scrollTop=0; }
   P.querySelectorAll('[data-i]').forEach(i=>{i.value=S[i.dataset.i];i.addEventListener('change',()=>{S[i.dataset.i]=Math.max(0,num(i.value));i.value=S[i.dataset.i];save();});});
   function update(){
     P.classList.toggle('off',!S.on);P.classList.toggle('min',minimized);set('status',S.on?'Running':'Paused');
@@ -1264,16 +1318,26 @@
     const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('trainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
     const o=st.objective,q=st.qinfo,showO=o&&o.text&&o.src!=='xp',showQ=q&&q.obj&&allowsStory(S);F('qsec').classList.toggle('hide',!(showO||showQ));if(showO||showQ){const v=showO?o:{text:q.obj,done:q.done,need:q.need,src:'quest'};set('qtitle',v.src==='daily'?'Daily quest':(q&&q.title)||'Story quest');set('qobj',v.text+' · '+(v.done||0)+' / '+(v.need||'?'));F('qbar').style.width=pct(v.done,v.need);}
     const g=st.goal,have=g?(g.cur==='gems'?gems():coins()):0;F('gsec').classList.toggle('hide',!g);if(g){set('goal',g.name+' · '+short(have)+' / '+short(g.price)+' '+g.cur);F('gbar').style.width=pct(have,g.price);}
+    if(panelTab==='events'){
+      const c=st.compatibility&&st.compatibility.carnival,e=st.eventObservation,b=st.boardObservation;
+      set('carnivalName',c?nice(c.eventId.replace(/_\d{4}_\d{2}$/,'').replace(/_/g,' ')):'No community event observed');
+      set('carnivalProgress',c?['Points: '+(c.contributed??'—'),'Personal tiers claimed: '+(c.personalTiersClaimed??'—'),'Shared tiers claimed: '+(c.sharedTiersClaimed??'—')].join(' · '):'Open the game Events or Quests page.');
+      set('eventTabs',e&&e.tabs&&e.tabs.length?e.tabs.map(x=>x.label+(x.selected?' · viewed':'')).join('\n'):'No event tabs observed');
+      set('eventAge',e&&(e.at||e.tabsAt)?'Last observed '+Math.round((now()-(e.at||e.tabsAt))/60000)+' min ago':'Not yet observed');
+      set('eventText',e&&e.lines&&e.lines.length?e.lines.join('\n'):'No deadline or objective text captured');
+      set('eventBonuses',Object.entries(st.events).map(([k,v])=>k+': '+[v.speed?Math.round(v.speed*100)+'% speed':'',v.xp?Math.round(v.xp*100)+'% XP':''].filter(Boolean).join(' · ')).join('\n')||'No bonuses observed');
+      set('carryover',b?(b.state==='board-loading'?'Board loading':b.state==='board-locked'?'Board locked':b.carryover?'Prior-week rewards visible':'No carryover section observed'):'Open Dailies to observe the board');
+    }
     set('modeName',modeNames[S.mode]);set('focusSummary',S.mode==='hybrid'?hybridOrder(S).map(k=>priorityNames[k]).join(' → '):'');set('grindName',S.grindSkill||'Open a game skill first');F('hybridSettings').classList.toggle('hide',S.mode!=='hybrid');F('grindSettings').classList.toggle('hide',S.mode!=='grind');set('gs','Gather '+S.gatherSecs+'s');
     P.querySelectorAll('[data-mode],[data-focus]').forEach(b=>{const on=b.dataset.mode?b.dataset.mode===S.mode:b.dataset.focus===S.hybridFocus;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));});
     for(const k of ['hybridDaily','hybridStory','earnGems','spendCoins','spendGems','respectAuto','wake']){A(k).classList.toggle('on',!!S[k]);A(k).setAttribute('aria-checked',String(!!S[k]));}
   }
   P.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P.contains(b))return;const a=b.dataset.a;
-    if(b.dataset.tab){setTab(b.dataset.tab);return;}if(b.dataset.mode){S.mode=b.dataset.mode;resetMode();diag('mode',S.mode);log('Mode: '+modeNames[S.mode]);}if(b.dataset.focus){S.hybridFocus=b.dataset.focus;resetMode();diag('focus',S.hybridFocus);}
+    if(b.dataset.tab){setTab(b.dataset.tab);if(b.dataset.tab==='events'){observeCompatibility();update();}return;}if(b.dataset.mode){S.mode=b.dataset.mode;resetMode();diag('mode',S.mode);log('Mode: '+modeNames[S.mode]);}if(b.dataset.focus){S.hybridFocus=b.dataset.focus;resetMode();diag('focus',S.hybridFocus);}
     if(a==='pause'){S.on=!S.on;clearWork();st.idleSince=0;st.stuck.since=now();st.stuck.tries=0;diag('toggle',S.on?'started':'paused');}
     if(a==='skill'){const sk=openSkill();if(sk){S.grindSkill=sk;S.mode='grind';resetMode();log('Grinding '+sk);}else log('Open a skill page first');}
     if(a==='wake'){S.wake=!S.wake;setWake(S.wake);}if(['hybridDaily','hybridStory','spendCoins','spendGems','earnGems','respectAuto'].includes(a)){S[a]=!S[a];if(a==='hybridDaily'||a==='hybridStory')resetMode();if(['spendCoins','spendGems','earnGems'].includes(a))st.hkDone.shop=0;}
-    if(a==='g-')S.gatherSecs=Math.max(30,S.gatherSecs-30);if(a==='g+')S.gatherSecs=Math.min(600,S.gatherSecs+30);if(a==='export')showExport();if(a==='min')minimized=!minimized;if(a==='resetPosition'){S.panelPosition=null;}save();update();queuePosition();
+    if(a==='observe')observeCompatibility();if(a==='g-')S.gatherSecs=Math.max(30,S.gatherSecs-30);if(a==='g+')S.gatherSecs=Math.min(600,S.gatherSecs+30);if(a==='export')showExport();if(a==='min')minimized=!minimized;if(a==='resetPosition'){S.panelPosition=null;}save();update();queuePosition();
   });
   setTab('home');
   const ui = setInterval(() => { try { update(); } catch (e) {} }, 1000);
@@ -1286,5 +1350,5 @@
   };
   if (S.wake) setWake(true);
   loadCache(); readSkillLevels();
-  sample(); update(); placePanel(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
+  if(!document.getElementById('boot-screen'))sample(); update(); placePanel(); log('Bot ' + VERSION + ' loaded' + (gameState() ? '' : ' (stats from screen only)'));
 })();
