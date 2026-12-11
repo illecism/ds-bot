@@ -1,0 +1,1 @@
+javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/illecism/ds-bot@v4.0.1/dist/v4.0.1/dsbot.min.js';s.onerror=function(){alert('DS Bot v4.0.1 could not load. Check your connection.')};document.head.appendChild(s)})()
