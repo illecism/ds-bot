@@ -30,3 +30,5 @@ Tags are optional; you can add them on GitHub (Releases → Draft a new release 
 - 4.5.1 beta: mobile stabilization, device QA pending. `20de93f70dc57a818ce0b02e26d37d99351369a3` — `dist/v4.5.1/dsbot.min.js`.
 
 - 4.5.2 beta: primary manual event focus, device QA pending. `dbe5b703d0d2dc0290a89ad4b712d480b0c3b317` — `dist/v4.5.2/dsbot.min.js`.
+
+- 4.5.3 beta: read-only equipment review, device QA pending. `7c309cf931b235d6fee05eca09e21db943b11110` — `dist/v4.5.3/dsbot.min.js`.
