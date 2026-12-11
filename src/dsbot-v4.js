@@ -1,4 +1,4 @@
-/* DS Bot v4.5.1 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.2 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.1-beta';
+  const VERSION = '4.5.2-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: true, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -14,17 +14,19 @@
   function normalizeMode(s) {
     if (s.mode === 'gems') { s.mode = 'hybrid'; s.hybridFocus = 'daily'; s.hybridDaily = true; }
     if (!['hybrid','maxxp','dailies','quest','grind'].includes(s.mode)) s.mode = 'hybrid';
-    if (!['daily','story','xp'].includes(s.hybridFocus)) s.hybridFocus = 'daily';
+    if (!['daily','story','xp','events'].includes(s.hybridFocus)) s.hybridFocus = 'daily';
     return s;
   }
+  function eventFocusActive(s) { return s.mode==='hybrid'&&s.hybridFocus==='events'; }
   function hybridOrder(s) {
+    if(eventFocusActive(s)||s.hybridFocus==='events'&&!s.mode)return ['eventReview'];
     const quests = s.hybridFocus === 'story' ? ['quest','dailies'] : ['dailies','quest'];
     const enabled = quests.filter(k => k === 'quest' ? s.hybridStory : s.hybridDaily);
     return s.hybridFocus === 'xp' ? ['xp', ...enabled] : [...enabled,'xp'];
   }
-  function allowsDaily(s) { return s.mode === 'dailies' || (s.mode === 'hybrid' && s.hybridDaily); }
-  function allowsStory(s) { return s.mode === 'quest' || (s.mode === 'hybrid' && s.hybridStory); }
-  function allowsTrainingFallback(s) { return s.mode === 'hybrid' || s.mode === 'maxxp' || s.mode === 'grind'; }
+  function allowsDaily(s) { return s.mode === 'dailies' || (s.mode === 'hybrid' && s.hybridDaily && !eventFocusActive(s)); }
+  function allowsStory(s) { return s.mode === 'quest' || (s.mode === 'hybrid' && s.hybridStory && !eventFocusActive(s)); }
+  function allowsTrainingFallback(s) { return !eventFocusActive(s)&&(s.mode === 'hybrid' || s.mode === 'maxxp' || s.mode === 'grind'); }
   normalizeMode(S);
   if(!['balanced','events','unlocks','rewards','training'].includes(S.advisorFocus))S.advisorFocus='balanced';
   for(const k of ['advisorEvents','advisorUnlocks','advisorRewards','advisorTraining'])if(typeof S[k]!=='boolean')S[k]=true;
@@ -309,9 +311,20 @@
     const focus=['balanced','events','unlocks','rewards','training'].includes(prefs.advisorFocus)?prefs.advisorFocus:'balanced';
     return out.map(x=>({...x,score:x.score+(x.kind===focus?100:0)})).sort((a,b)=>b.score-a.score).slice(0,6);
   }
-  function currentAdvisor(t=now()){
+  function currentAdvisor(t=now(),prefs=S){
     const c=st.compatibility;
-    return advisorPlan({seasonal:st.seasonal,board:st.advisorBoard,knowledge:st.knowledge,training:c&&c.activityBanner?{...c.activityBanner,at:c.at}:null},S,t);
+    return advisorPlan({seasonal:st.seasonal,board:st.advisorBoard,knowledge:st.knowledge,training:c&&c.activityBanner?{...c.activityBanner,at:c.at}:null},prefs,t);
+  }
+  function eventFocusAdvice(recommendations,seasonal,t) {
+    const rec=recommendations.find(x=>x.kind==='events');
+    if(rec)return {title:rec.title,detail:rec.why};
+    const observed=seasonal&&Number.isFinite(seasonal.at)&&t>=seasonal.at&&t-seasonal.at<=120000;
+    const tabs=observed&&Array.isArray(seasonal.discovered)?seasonal.discovered.filter(x=>Number.isFinite(x.lastSeenAt)&&t>=x.lastSeenAt&&t-x.lastSeenAt<=120000):[];
+    if(tabs.length)return {title:'Review limited-time events',detail:'Recently seen: '+tabs.map(x=>x.label).join(' · ')+'. Open an event in the game to inspect its current objective and deadline.'};
+    return {title:'Waiting for event observations',detail:'Open the game Events or Quests page. Change Primary focus to resume regular gameplay.'};
+  }
+  function currentEventFocus(t=now()){
+    return eventFocusAdvice(currentAdvisor(t,{...S,advisorFocus:'events',advisorEvents:true,advisorRewards:false,advisorUnlocks:false,advisorTraining:false}),st.seasonal,t);
   }
   function observeCompatibility() {
     const m=mainEl(), t=m?(m.innerText||''):'';
@@ -1333,6 +1346,7 @@
       if(due('compatibility',15000)){observeCompatibility();readSkillLevels();}
       if(!S.on){sample();return;}
       sample(); if(st.rewardPending||document.visibilityState!=='visible')return;
+      if(eventFocusActive(S)){const e=currentEventFocus();st.task='Limited-time events · manual';st.why={text:e.title,alts:[e.detail],at:now()};st.idleSince=0;st.stuck.since=now();return;}
       const state=screenState((mainEl()||{}).innerText||'',false);
       if(state==='board-loading'){st.task='Waiting for weekly board to load';st.stuck.since=now();st.idleSince=0;return;}
       step();
@@ -1350,6 +1364,7 @@
     return !!st.cont;
   }
   function modeAct(idle) {
+    if(eventFocusActive(S))return false;
     const resume = st.pendingResume || idle; st.pendingResume = false;
     switch (S.mode) {
       case 'quest': st.task = 'Story quests'; return run('quest', resume);
@@ -1374,6 +1389,7 @@
     return false;
   }
   function step() {
+    if(eventFocusActive(S))return;
     if (handlePopups()) return;
     const claimTop = btn(/^Quest done!/); if (claimTop && allowsStory(S)) { rewardPress(claimTop, 'Claim quest', 'storyWindow'); return; }
     const auto = S.respectAuto && automationActive();
@@ -1439,7 +1455,7 @@
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, gemSources:s.gemSources||null, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
-      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only'},
+      compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
       events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
       xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
@@ -1482,12 +1498,12 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.1 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.2 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
 <div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
-<div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Hybrid advisor</div><button data-a="observe">Refresh</button></div><div class="muted">Recommendations only. Existing mode priorities above control gameplay.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
+<div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="events">Limited-time events<small>Event guidance · hands-off gameplay</small></button><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="card" data-f="advisorSection"><div class="row"><div class="eyebrow">Hybrid advisor</div><button data-a="observe">Refresh</button></div><div class="muted">Recommendations only. Existing mode priorities above control gameplay.</div><div class="priority"><button data-advisor="balanced">Balanced<small>Review the most relevant observed goals</small></button><button data-advisor="events">Limited-time events</button><button data-advisor="unlocks">Skill unlocks</button><button data-advisor="rewards">Quest rewards</button><button data-advisor="training">Training progress</button></div><div class="section">${switchRow('advisorEvents','Event suggestions','Include recent event observations')}${switchRow('advisorUnlocks','Skill unlock suggestions','Include reported quest prerequisites')}${switchRow('advisorRewards','Reward suggestions','Include observed unclaimed rewards')}${switchRow('advisorTraining','Training suggestions','Include observed activity rate')}</div><div class="section"><div class="eyebrow">Suggested next steps</div><div class="log" data-f="advisorPlan"></div></div></div><div class="card"><div class="row"><div class="eyebrow">Progression reference</div><button data-a="observe">Refresh</button></div><div data-f="knowledgeStatus"></div><div class="muted" data-f="knowledgeBuild"></div><div class="log" data-f="knowledgeSkills"></div><div class="section"><div class="eyebrow">Unlock paths</div><div class="log" data-f="knowledgePaths"></div></div><div class="muted">Reference only. Verify requirements and prices in the game.</div></div></div>
 <div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Event companion · read-only. Open each event in the game, then refresh.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div><div class="muted" data-f="bakeDeadline"></div><div class="bar"><i data-f="bakeBar"></i></div><div data-f="bakeNext"></div><div class="section"><div class="eyebrow">Recipe requirements</div><div class="log" data-f="bakeRecipes"></div></div></div><div class="card"><div class="eyebrow">Elemental Apprenticeship</div><div class="muted" data-f="personalDeadline"></div><div class="log" data-f="circles"></div><div class="bar"><i data-f="personalBar"></i></div><div class="log" data-f="eventObjectives"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
 <div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gems in reward windows</span><b data-f="rewardGems"></b></div><div class="row"><span>Other observed gems</span><b data-f="otherGems"></b></div><div class="row"><span>Unobserved gems</span><b data-f="gapGems"></b></div><div class="muted">Other gains may include manual promo codes; source not proven.</div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
@@ -1496,7 +1512,7 @@
   const pct = (a,b) => Math.max(0,Math.min(100,b ? a/b*100 : 0)).toFixed(0)+'%';
   const short = n => !Number.isFinite(n) ? '—' : Math.abs(n)>=1e6 ? (n/1e6).toFixed(1).replace(/\.0$/,'')+'M' : Math.abs(n)>=1e4 ? (n/1e3).toFixed(1).replace(/\.0$/,'')+'k' : Math.round(n).toLocaleString();
   const modeNames={hybrid:'Hybrid',maxxp:'Max XP',dailies:'Daily quests',quest:'Story quests',grind:'Manual grind'};
-  const priorityNames={dailies:'Dailies',quest:'Story',xp:'XP'};
+  const priorityNames={dailies:'Dailies',quest:'Story',xp:'XP',eventReview:'Limited-time events (manual)'};
   let minimized=false, panelTab='home';
   // Normalized coordinates keep the panel reachable after rotation, resizing or expansion.
   function panelBounds(v,w,h) {
@@ -1545,7 +1561,7 @@
   function setTab(t) { if(!['home','modes','events','settings','logs'].includes(t))return; panelTab=t; P.querySelectorAll('[data-page]').forEach(e=>e.classList.toggle('hide',e.dataset.page!==t)); P.querySelectorAll('.tabs [data-tab]').forEach(e=>{const on=e.dataset.tab===t;e.classList.toggle('on',on);e.setAttribute('aria-current',on?'page':'false');}); P.querySelector('.bd').scrollTop=0; }
   P.querySelectorAll('[data-i]').forEach(i=>{i.value=S[i.dataset.i];i.addEventListener('change',()=>{S[i.dataset.i]=Math.max(0,num(i.value));i.value=S[i.dataset.i];save();});});
   function update(){
-    P.classList.toggle('off',!S.on);P.classList.toggle('min',minimized);set('status',S.on?'Running':'Paused');
+    P.classList.toggle('off',!S.on);P.classList.toggle('min',minimized);set('status',S.on?(eventFocusActive(S)?'Event review':'Running'):'Paused');
     A('min').textContent=minimized?'DS':'−';A('min').setAttribute('aria-label',minimized?'Expand panel':'Collapse panel');A('pause').textContent=S.on?'Ⅱ':'▶';A('pause').setAttribute('aria-label',S.on?'Pause bot':'Resume bot');if(minimized)return;
     const a=activity(),p=(topText().match(/(\d+)%/)||[,0])[1],m=a&&measured(a.key),eta=levelEta(),left=lines(topBar()).find(l=>/ left$/.test(l));
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
@@ -1557,9 +1573,9 @@
     const g=st.goal,have=g?(g.cur==='gems'?gems():coins()):0;F('gsec').classList.toggle('hide',!g);if(g){set('goal',g.name+' · '+short(have)+' / '+short(g.price)+' '+g.cur);F('gbar').style.width=pct(have,g.price);}
     if(panelTab==='modes'){
       const k=st.knowledge;
-      const recommendations=currentAdvisor();
+      const recommendations=eventFocusActive(S)?currentAdvisor(now(),{...S,advisorFocus:'events',advisorEvents:true,advisorRewards:false,advisorUnlocks:false,advisorTraining:false}):currentAdvisor();
       F('advisorSection').classList.toggle('hide',S.mode!=='hybrid');
-      set('advisorPlan',recommendations.length?recommendations.map((x,i)=>(i+1)+'. '+x.title+'\n'+x.why).join('\n\n'):'No recent supported observations. Open the relevant game page and refresh.');
+      set('advisorPlan',recommendations.length?recommendations.map((x,i)=>(i+1)+'. '+x.title+'\n'+x.why).join('\n\n'):eventFocusActive(S)?currentEventFocus().detail:'No recent supported observations. Open the relevant game page and refresh.');
       set('knowledgeStatus',k?k.unlockedCount===null?'Unlock count unavailable':k.unlockedCount+' / '+k.skills.length+' reference skills unlocked':'Refresh to observe progression');
       set('knowledgeBuild',k?(k.referenceMatches?'Reference build matches':'Reference build not matched; unlock paths hidden')+' · '+k.source:'');
       set('knowledgeSkills',k?k.skills.filter(x=>x.state==='unlocked'||x.state==='observed tile').map(x=>x.name+(x.level!==null?' · Lv. '+x.level:'')).join('\n')||'No observed skills':'');
@@ -1591,7 +1607,7 @@
     for(const k of ['advisorEvents','advisorUnlocks','advisorRewards','advisorTraining','hybridDaily','hybridStory','earnGems','spendCoins','spendGems','respectAuto','wake']){A(k).classList.toggle('on',!!S[k]);A(k).setAttribute('aria-checked',String(!!S[k]));}
   }
   P.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P.contains(b))return;const a=b.dataset.a;
-    if(b.dataset.tab){setTab(b.dataset.tab);if(b.dataset.tab==='events'||b.dataset.tab==='modes'){observeCompatibility();update();}return;}if(b.dataset.mode){S.mode=b.dataset.mode;resetMode();diag('mode',S.mode);log('Mode: '+modeNames[S.mode]);}if(b.dataset.focus){S.hybridFocus=b.dataset.focus;resetMode();diag('focus',S.hybridFocus);}
+    if(b.dataset.tab){setTab(b.dataset.tab);if(b.dataset.tab==='events'||b.dataset.tab==='modes'){observeCompatibility();update();}return;}if(b.dataset.mode){S.mode=b.dataset.mode;resetMode();diag('mode',S.mode);log('Mode: '+modeNames[S.mode]);}if(b.dataset.focus){S.hybridFocus=b.dataset.focus;resetMode();if(eventFocusActive(S)){S.advisorFocus='events';observeCompatibility();}diag('focus',S.hybridFocus);}
     if(b.dataset.advisor&&['balanced','events','unlocks','rewards','training'].includes(b.dataset.advisor))S.advisorFocus=b.dataset.advisor;
     if(['advisorEvents','advisorUnlocks','advisorRewards','advisorTraining'].includes(a))S[a]=!S[a];
     if(a==='pause'){accountTime();sample();S.on=!S.on;accountTime();clearWork();st.idleSince=0;st.stuck.since=now();st.stuck.tries=0;diag('toggle',S.on?'started':'paused');}

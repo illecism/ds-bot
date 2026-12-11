@@ -1,0 +1,10 @@
+const fs=require('node:fs');const s=fs.readFileSync('src/dsbot-v4.js','utf8');const snippet=s.slice(s.indexOf('  function normalizeMode('),s.indexOf('  normalizeMode(S);'))+s.slice(s.indexOf('  function eventFocusAdvice('),s.indexOf('  function currentEventFocus('));
+const {normalizeMode,hybridOrder,eventFocusActive,allowsDaily,allowsStory,allowsTrainingFallback,eventFocusAdvice}=new Function(snippet+';return {normalizeMode,hybridOrder,eventFocusActive,allowsDaily,allowsStory,allowsTrainingFallback,eventFocusAdvice}')();
+let n=0;function eq(a,b){if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify({a,b}));n++}
+const z={mode:'hybrid',hybridFocus:'events',hybridDaily:true,hybridStory:true};
+eq(normalizeMode({...z}).hybridFocus,'events');eq(eventFocusActive(z),true);eq(hybridOrder(z),['eventReview']);eq(allowsDaily(z),false);eq(allowsStory(z),false);eq(allowsTrainingFallback(z),false);
+eq(eventFocusActive({...z,mode:'maxxp'}),false);eq(allowsTrainingFallback({...z,mode:'maxxp'}),true);eq(hybridOrder({...z,hybridFocus:'daily'}),['dailies','quest','xp']);eq(hybridOrder({...z,hybridFocus:'story'}),['quest','dailies','xp']);eq(normalizeMode({...z,hybridFocus:'garbage'}).hybridFocus,'daily');
+const t=1000000,ss={at:t,discovered:[{label:'Winter Bake-Off',lastSeenAt:t}]};
+eq(eventFocusAdvice([{kind:'events',title:'Review first bake',why:'Confirm in game'}],ss,t),{title:'Review first bake',detail:'Confirm in game'});eq(eventFocusAdvice([],ss,t).title,'Review limited-time events');eq(eventFocusAdvice([],ss,t+120001).title,'Waiting for event observations');eq(eventFocusAdvice([],null,t).title,'Waiting for event observations');eq(eventFocusAdvice([],{at:t,discovered:[{label:'Expired',lastSeenAt:t-120001}]},t).title,'Waiting for event observations');
+
+console.log(n+' primary event focus cases passed');

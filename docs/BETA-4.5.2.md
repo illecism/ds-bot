@@ -1,0 +1,3 @@
+# 4.5.2 — primary limited-time event focus
+
+New persistent Hybrid primary focus: Limited-time events. This is a manual event companion: foreground observation and event-only advice continue, but automated dispatch, housekeeping, popup clicks, claims, purchases, and watchdog fallbacks are suspended in this focus. Existing native game activity is left alone. Change to Dailies/Story/XP focus to restore previous behavior; no automatic fallback based on stale or absent event evidence. Event observations may be incomplete and still need live mobile QA. 16 new pure checks and prior suites passed, syntax/encoding checked. No new automated gameplay. Stable untouched.
