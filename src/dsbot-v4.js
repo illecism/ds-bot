@@ -1,4 +1,4 @@
-/* DS Bot v4.5.6 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.5.7 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.5.6-beta';
+  const VERSION = '4.5.7-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: false, mode: 'hybrid', panelPosition: null, advisorFocus: 'balanced', advisorEvents: true, advisorUnlocks: true, advisorRewards: true, advisorTraining: true, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -253,7 +253,7 @@
       for(const name of ['Frost Egg','Winter Plum','Ginger Crumb','Golden Sugar'])stock[name]=invCount(name);
     }
     const recipes=bake&&bake.referenceMatches?BAKE_RECIPES.map(r=>recipeReadiness(r,st.levels.Cooking,stock)):[];
-    st.seasonal={build,at,pages,discovered:discovered.slice(-24),bake,recipes,cookingLevel:Number.isSafeInteger(st.levels.Cooking)?st.levels.Cooking:null,cookingLevelSource:'last observed skill tile; may be stale'};
+    st.seasonal={build,at,pages,overviewClock:st.bakeOverviewClock||null,discovered:discovered.slice(-24),bake,recipes,cookingLevel:Number.isSafeInteger(st.levels.Cooking)?st.levels.Cooking:null,cookingLevelSource:'last observed skill tile; may be stale'};
     return st.seasonal;
   }
   const GAME_KNOWLEDGE={"schemaVersion":1,"referenceBuild":"2.154.0","source":"Founder-supplied Claude and Muse reports, 2026-12-11; not independently reproduced","scope":"Reference only; no purchase or action authority","skills":[{"id":"fishing","name":"Fishing","chain":null,"step":null},{"id":"hitpoints","name":"Health","chain":null,"step":null},{"id":"cooking","name":"Cooking","chain":"The Beginning","step":"Shrimp Catching"},{"id":"woodcutting","name":"Woodcutting","chain":"The Beginning","step":"Shrimp Cooking"},{"id":"firemaking","name":"Firemaking","chain":"The Beginning","step":"Normal Logs Chop"},{"id":"melee","name":"Melee","chain":"The Beginning","step":"Normal Logs Burn"},{"id":"mining","name":"Mining","chain":"The Squire's Oath","step":"Swear the Oath"},{"id":"smithing","name":"Smithing","chain":"The Squire's Oath","step":"Ore for the Forge"},{"id":"crafting","name":"Crafting","chain":"The Ranger's Mark","step":"Hides for the Bowyer"},{"id":"fletching","name":"Fletching","chain":"The Ranger's Mark","step":"Leather Work"},{"id":"ranged","name":"Ranged","chain":"The Ranger's Mark","step":"Arrow Shafts"},{"id":"runecrafting","name":"Spellcrafting","chain":"The Apprentice's Spark","step":"The Wizard's Summons"},{"id":"magic","name":"Magic","chain":"The Apprentice's Spark","step":"Air and Mind"},{"id":"thieving","name":"Thieving","chain":"Landfall","step":"Harbour Market"},{"id":"exploring","name":"Exploring","chain":"The Cartographer's Summons","step":"Read the Land"},{"id":"farming","name":"Farming","chain":"The Homestead","step":"Clear the Field"},{"id":"prayer","name":"Prayer","chain":"The Gravekeeper's Summons","step":"The Gravekeeper's Gate"},{"id":"brewing","name":"Brewing","chain":"The Apothecary","step":"Plant the Loot"},{"id":"pets","name":"Pets","chain":"The Wildwarden's Gate","step":"A Gift With Teeth"}],"aliases":[{"id":"raw_sardine","display":"Raw Pilchard","note":"Both reports identify this mapping"},{"id":"raw_shrimp","display":"Raw Shrimp"},{"id":"runecrafting","display":"Spellcrafting"},{"id":"hitpoints","display":"Health"},{"id":"normal","display":"Normal Tree","output":"Normal Logs"},{"id":"oak","display":"Oak Tree","output":"Oak Logs"},{"id":"willow","display":"Willow Tree","output":"Willow Logs"}],"dependencies":[{"output":"Shrimp","skill":"Cooking","inputs":[["Raw Shrimp",1]]},{"output":"Pilchard","skill":"Cooking","inputs":[["Raw Pilchard",1]]},{"output":"Bronze Bar","skill":"Smithing","inputs":[["Copper Ore",1],["Tin Ore",1]],"note":"Input quantities are provisional; verify live recipe"},{"output":"Burn Logs","skill":"Firemaking","inputs":[["Normal Logs",1]]},{"output":"Burn Oak Logs","skill":"Firemaking","inputs":[["Oak Logs",1]]}],"fishingTools":[{"activity":"Raw Shrimp","level":1,"tool":"Small Net"},{"activity":"Raw Pilchard","level":10,"tool":"Basic Rod"},{"activity":"Raw Herring","level":20,"tool":"Basic Rod"},{"activity":"Raw Trout","level":30,"tool":"Oak Rod"},{"activity":"Raw Pike","level":35,"tool":"Oak Rod"},{"activity":"Raw Salmon","level":40,"tool":"Willow Rod"}],"finiteNodes":["Silver Ore","Gold Ore","Emberite Ore"],"upgrades":[{"name":"All Quests Active","reportedTotalLevel":300,"benefit":"Parallel quest credit; hand-ins still manual","price":"verify in game"},{"name":"Weekly Quester","reportedTotalLevel":500,"benefit":"Built-in weekly helper","price":"verify in game"},{"name":"Keith's Steady Hands","reportedTotalLevel":750,"benefit":"Preserves inputs on failed attempts","price":"verify in game"},{"name":"Task Queue","reportedTotalLevel":null,"benefit":"Built-in queued tasks","price":"verify in game"},{"name":"Ultimate Backup","reportedTotalLevel":null,"benefit":"Built-in fallback gathering","price":"verify in game"},{"name":"Offline Time","reportedTotalLevel":null,"benefit":"Extends offline cap","price":"verify in game"}],"conflicts":["Shop prices differ between live observations and wiki; not stored as authoritative.","Rune Essence versus Magic Essence label not resolved.","Slayer is not included as a verified player skill.","Finite node behavior and ingredient quantities need live verification."]};
@@ -347,6 +347,40 @@
   function currentEventFocus(t=now()){
     return eventFocusAdvice(currentAdvisor(t,{...S,advisorFocus:'events',advisorEvents:true,advisorRewards:false,advisorUnlocks:false,advisorTraining:false}),st.seasonal,t);
   }
+  // Read-only QA helpers: not used to authorize actions or change game settings.
+  function prerequisiteEvidence(text,at){
+    const ls=String(text||'').split('\n').map(x=>x.trim()).filter(Boolean);
+    const missing=ls.find(x=>/\bMissing bait\b/i.test(x));
+    const backup=ls.find(x=>/\bUltimate Backup\s*(?:→|->|:)/i.test(x));
+    return missing||backup?{at,missingBait:!!missing,backupObserved:!!backup,lines:[...new Set([missing,backup].filter(Boolean))].map(x=>x.slice(0,180))}:null;
+  }
+  function rateReview(key,entry,survey){
+    if(!entry||entry.cleanMs<60000)return null;
+    const split=String(key).split(': ');if(split.length!==2)return null;
+    const sk=Object.keys(survey||{}).find(k=>k.toUpperCase()===split[0].toUpperCase());
+    if(!sk)return null;
+    const row=(survey[sk].rows||[]).find(r=>r.name.toUpperCase()===split[1].toUpperCase());
+    const xp=row?.metrics?.xp,secs=row?.metrics?.effectiveSecs;
+    if(!Number.isFinite(xp)||xp<=0||!Number.isFinite(secs)||secs<=0)return null;
+    const ceiling=xp*3600/secs,observed=entry.xp*3600000/entry.cleanMs;
+    if(!Number.isFinite(observed))return null;
+    return {activity:key,observed:Math.round(observed),surveyCeiling:Math.round(ceiling),ratio:+(observed/ceiling).toFixed(2),status:observed>ceiling*1.25?'review required':'within survey tolerance',note:'Survey-derived 100% success estimate; boosts, stale rows or unrelated XP can explain differences. Not a hard game limit.'};
+  }
+  function reviewRates(){return Object.entries(st.act).map(([k,v])=>rateReview(k,v,st.survey)).filter(Boolean);}
+  function stockReportName(name){
+    if(name==='Raw Pilchard')return 'raw_sardine';
+    if(/ Tree$/.test(name))return name.replace(/ Tree$/,' Logs');
+    return name;
+  }
+  function observedBakeDeadline(text,at){
+    const ls=String(text||'').split('\n').map(x=>x.trim()).filter(Boolean);
+    const matches=ls.flatMap((l,i)=>{
+      if(!/^(?:The )?Winter Bake-Off$/i.test(l))return [];
+      const next=ls[i+1]||'', m=next.match(/^Ends in (.+)$/i), d=m&&eventDuration(m[1]);
+      return d?[{raw:next,estimateAt:at+d.ms,precisionMs:d.precision,source:'adjacent overview heading; verify in event'}]:[];
+    });
+    return matches.length===1?matches[0]:null;
+  }
   function observeCompatibility() {
     const m=mainEl(), t=m?(m.innerText||''):'';
     const state=screenState(t,!!document.getElementById('boot-screen'));
@@ -356,6 +390,13 @@
     const activeBanner=bannerCandidates.map(activityEvidence).find(Boolean)||visibleActivityEvidence(topText());
     const carryover=/(?:^|\n)\s*Rewards from last week's board\s*(?:\n|$)/i.test(t);
     const pg=page();
+    const alertText=[topText(),...Array.from(document.querySelectorAll('[role="alert"],[role="status"]')).filter(e=>vis(e)&&!e.closest('#dsb4,#dsb4x')).slice(0,12).map(e=>(e.innerText||'').slice(0,240))].join('\n');
+    const blocker=prerequisiteEvidence(alertText,now());
+    if(blocker)st.prerequisiteObservation=blocker;
+    if(pg==='events'){
+      const clock=observedBakeDeadline(t,now());
+      if(clock)st.bakeOverviewClock=clock;
+    }
     const season=tabs.filter(x=>!/^(?:Quest|Quests|Dailies)$/i.test(x.label));
     const eventContext=pg==='events'||pg==='quests'||pg==='dailies'||season.some(x=>eventKind(x.label)!=='unknown');
     if(eventContext&&(pg==='events'||season.some(x=>x.selected))){
@@ -1461,7 +1502,7 @@
       const q=st.storyBlocked,a=activity();
       const tw=words(target(q.objective));
       if(a&&tw.length&&tw.every(w=>words(a.item).includes(w))&&same(a.skill,skillOfVerb(q.objective))){st.storyBlocked=null;st.pendingResume=true;}
-      else {st.task='Story blocked · start '+q.objective+' in game';st.why={text:'Story activity not verified',alts:['Current: '+(a?.key||'idle')+'. Finish any requirement or bait prompt, then use the story Start button.'],at:now()};return;}
+      else {st.task='Story blocked · '+q.objective;const evidence=st.prerequisiteObservation,detail=evidence&&now()-evidence.at<=120000?evidence.lines.join(' · '):'Check the required bait or other prerequisite in game.';st.why={text:'Story activity not verified',alts:['Current: '+(a?.key||'idle')+'. '+detail+' Then use the story Start button manually.'],at:now()};return;}
     }
     const claimTop = btn(/^Quest done!/); if (claimTop && allowsStory(S)) { rewardPress(claimTop, 'Claim quest', 'storyWindow'); return; }
     const auto = S.respectAuto && automationActive();
@@ -1528,12 +1569,12 @@
       session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, gemSources:s.gemSources||null, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
       compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null, seasonal: st.seasonal || null, knowledge: st.knowledge || null, advisor: {focus:S.advisorFocus,board:st.advisorBoard||null,recommendations:currentAdvisor(),scope:'manual recommendations only',primaryEventFocus:eventFocusActive(S)?currentEventFocus():null},
-      events: st.events, surveyFreshness:{note:'Survey rows are snapshots, not current inventory. Live stock is separate and unknown stays null.',source:st.surveyResult||null,skills:Object.fromEntries(Object.entries(st.survey).map(([k,v])=>[k,{stale:!!v.stale,level:v.level??null,observedLevel:st.levels[k]??null}])),liveStock:Object.fromEntries([...new Set(Object.values(st.survey).flatMap(v=>v.rows.filter(r=>r.count!==null).map(r=>r.name)))].map(name=>[name,invCount(name)]))}, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
-      xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
+      events: st.events, surveyFreshness:{note:'Survey rows are snapshots, not current inventory. Live stock is separate and unknown stays null.',source:st.surveyResult||null,skills:Object.fromEntries(Object.entries(st.survey).map(([k,v])=>[k,{stale:!!v.stale,level:v.level??null,observedLevel:st.levels[k]??null}])),liveStock:Object.fromEntries([...new Set(Object.values(st.survey).flatMap(v=>v.rows.filter(r=>r.count!==null).map(r=>r.name)))].map(name=>[name,invCount(stockReportName(name))])),stockAliases:'Report only: tree names map to logs; Raw Pilchard maps to raw_sardine. Unresolved values remain null.',cookingCoverage:{observed:(st.survey.Cooking?.rows||[]).map(x=>x.name),expectedMissing:['Herring','Trout','Pike','Salmon','Tuna'].filter(n=>!(st.survey.Cooking?.rows||[]).some(x=>x.name===n)),note:'Known survey gaps, not proof the recipes are unavailable.'}}, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, milestoneReview:st.daily.milestoneReview, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
+      xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time. Same-skill bonus XP may still be misattributed; see rateReview.', rateReview:reviewRates() }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
       sessionTimeMinutes: Object.fromEntries(Object.entries(st.sessionClock?.totals||{}).map(([k,v])=>[k,+(v/60000).toFixed(2)])),
       timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
-      currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
+      prerequisiteObservation:st.prerequisiteObservation||null,storyBlocked:st.storyBlocked||null, rewardAvailability:{enabled:!!S.earnGems,claimableWeekly:(st.daily?.milestones||[]).filter(x=>x.status==='claimable').map(x=>({threshold:x.threshold,gems:x.gems})),note:'Available does not mean collected.'}, currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
       survey2: { result: st.surveyResult, ok: Object.keys(st.surveyOk), failed: st.surveyFail },
       detection: { contentVersion: gameState()?.contentVersion || null, layout: document.querySelector('nav.fixed.bottom-0') ? 'phone' : 'desktop', compactSkillTiles: localStorage.getItem('skill_menu_small_v1') === '1', board: boardSnapshot(gameState()), seasonalTabs: [...(mainEl()||document).querySelectorAll('button[role="tab"]')].map(b=>({label:b.getAttribute('aria-label')||T(b),selected:b.getAttribute('aria-selected')==='true'})).slice(0,20), carnival: carnivalSummary(gameState()), wiki: wikiPath(), page: page(), openSkill: openSkill(), tiles: skillTiles().map(t => t.name + ' ' + t.lvl), tabs: navTabs() },
       modeStats: Object.fromEntries(Object.entries(st.modeStats).map(([k, v]) => [k, { minutes: +v.minutes.toFixed(1), xpPerHour: v.minutes > 1 ? Math.round(v.xp / (v.minutes / 60)) : null, trainingXpPerHour: v.minutes > 1 ? Math.round(v.trainingXP / (v.minutes / 60)) : null, idlePct: v.minutes ? Math.round(100 * v.idleMinutes / v.minutes) : 0 }])),
@@ -1570,7 +1611,7 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.6 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.5.7 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Start bot">▶</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
 <div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
@@ -1637,8 +1678,8 @@
     A('min').textContent=minimized?'DS':'−';A('min').setAttribute('aria-label',minimized?'Expand panel':'Collapse panel');A('pause').textContent=S.on?'Ⅱ':'▶';A('pause').setAttribute('aria-label',S.on?'Pause bot':'Start bot');if(minimized)return;
     const a=activity(),p=(topText().match(/(\d+)%/)||[,0])[1],m=a&&measured(a.key),eta=levelEta(),left=lines(topBar()).find(l=>/ left$/.test(l));
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
-    set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text+(eventFocusActive(S)&&st.why.alts?.length?' · '+st.why.alts[0]:''):'No decision recorded');
-    const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
+    set('task',!S.on?'Paused · adjust settings, then tap ▶ to start':st.task||'Getting ready');set('why',st.why?st.why.text+((eventFocusActive(S)||st.storyBlocked)&&st.why.alts?.length?' · '+st.why.alts[0]:''):'No decision recorded');
+    const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP'))+(reviewRates().some(x=>x.status==='review required')?' ⚠':''));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
     const gs=stat.gemSources||{};set('rewardGems',short(gs.rewardWindow||0));set('otherGems',short(gs.otherObserved||0));set('gapGems',short(gs.unobserved||0));
     const tm=st.sessionClock?.totals||{},fmtTime=v=>((v||0)/60000).toFixed(1)+' min';set('foregroundTime',fmtTime(tm.foreground));set('pausedTime',fmtTime(tm.paused));set('gapTime',fmtTime(tm.suspendedOrUnobserved));
     const o=st.objective,q=st.qinfo,showO=o&&o.text&&o.src!=='xp',showQ=q&&q.obj&&allowsStory(S);F('qsec').classList.toggle('hide',!(showO||showQ));if(showO||showQ){const v=showO?o:{text:q.obj,done:q.done,need:q.need,src:'quest'};set('qtitle',v.src==='daily'?'Daily quest':(q&&q.title)||'Story quest');set('qobj',v.text+' · '+(v.done||0)+' / '+(v.need||'?'));F('qbar').style.width=pct(v.done,v.need);}

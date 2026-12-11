@@ -1,0 +1,3 @@
+# 4.5.7 mobile QA beta
+
+Read-only diagnostic update. Captures visible missing-bait and native backup messages from top bar and accessible alerts when present. Shows blocked story instructions, weekly claim availability and permission, flags suspicious training rates against the cached row's 100% success estimate (25% tolerance; no attribution correction or change to selection logic), maps inventory aliases for reporting only, lists known cooking survey omissions, and captures a provisional adjacent overview countdown when unambiguous. Event execution and bait selection remain manual. Does not alter existing reward or action permissions. 13 new pure assertions, source/dist syntax and encoding passed. Full regression and iPhone QA pending. Stable unchanged.
