@@ -1,4 +1,4 @@
-/* DS Bot v4.2.4 beta — DragonScape Idle progression optimizer.
+/* DS Bot v4.2.5 beta — DragonScape Idle progression optimizer.
    Modes: Custom Hybrid, Max XP, Daily Quests, Story Quests, Manual Grind.
    Reads the game's own screen and (read-only) its in-memory state. Never edits saves, balances or timers.
    Tap the bookmarklet again to collapse/expand. window.__dsb4.stop() removes it. */
@@ -6,7 +6,7 @@
   if (window.__dsb4) { window.__dsb4.toggle(); return; }
   if (window.__dsb && window.__dsb.stop) { try { window.__dsb.stop(); } catch (e) {} }
 
-  const VERSION = '4.2.4-beta';
+  const VERSION = '4.2.5-beta';
   const KEY = 'dsb_v42_beta_settings';
   const DEF = { on: true, mode: 'hybrid', panelPosition: null, hybridFocus: 'daily', hybridDaily: true, hybridStory: true, gatherSecs: 90, grindSkill: '', wake: false, spendCoins: true, spendGems: false, earnGems: true, coinReserve: 0, gemReserve: 0, respectAuto: true, drawer: false, showLog: false };
   const S = Object.assign({}, DEF);
@@ -259,6 +259,19 @@
   function rowFor(b) { let r = b.parentElement; while (r && r !== document.body && r.tagName !== 'MAIN') { const t = r.innerText || ''; if (ROW.test(t) && !/XP to \d/.test(t)) return r; r = r.parentElement; } return null; }
   // rows are found from their action button (Start / Cook / Stop / Lv. N / Get It) so each row is read once
   const ACT = /^(Start|Cook|Stop|STOP|Lv\. \d+|Get It.*)$/;
+  // Parse only clearly labelled values. Multiple distinct XP values are ambiguous.
+  function parseRowMetrics(text,ls,markers) {
+    const number=v=>{const n=Number(String(v).replace(/,/g,''));return Number.isFinite(n)&&n>0?n:null;};
+    const xpText=v=>{const m=String(v||'').trim().match(/^\+?(\d[\d,]*(?:\.\d+)?)\s*XP$/i);return m?number(m[1]):null;};
+    const unique=v=>[...new Set(v.filter(x=>x!==null))];
+    const values=unique([...String(text||'').matchAll(/\+(\d[\d,]*(?:\.\d+)?)\s*XP\b/gi)].map(m=>number(m[1])).concat(ls.map(xpText)));
+    const explicit=unique(markers.filter(m=>m.id==='row-xp').map(m=>xpText(m.text)));
+    const bases=unique(markers.filter(m=>m.id==='row-xp-base').map(m=>xpText(m.text)));
+    const xp=values.length===1?values[0]:values.length===0&&explicit.length===1?explicit[0]:0;
+    const intervals=ls.filter(x=>/^\d+(?:\.\d+)?\s*s$/i.test(x)).map(x=>parseFloat(x)).filter(x=>x>0);
+    const chances=unique(markers.filter(m=>m.id==='row-success-chance').map(m=>{const v=m.text.match(/^(\d+(?:\.\d+)?)\s*%(?:\s+success)?$/i);return v&&Number(v[1])<=100?Number(v[1]):null;}));
+    return {xp,xpSource:xp?(values.length?'text':'marker'):'unknown',markerXP:explicit.length===1?explicit[0]:null,baseXP:bases.length===1?bases[0]:null,baseSecs:intervals[0]||null,effectiveSecs:intervals.length===2?intervals[1]:null,successPct:chances.length===1?chances[0]:null};
+  }
   function skillRows() {
     const out = [], seen = new Set(), names = new Set(), m = mainEl(); if (!m) return out;
     for (const act of btns(m).filter(b => ACT.test(T(b)))) {
@@ -266,9 +279,10 @@
       const L = lines(r); if (L.length < 3) continue;
       const hasCount = /^\d[\d,]*$/.test(L[0]), name = hasCount ? L[1] : L[0];
       if (names.has(name)) continue; names.add(name);
-      const xp = (T(r).match(/\+([\d,]+) XP\b/i) || L.map(l => l.match(/^([\d,]+) XP$/i)).find(Boolean) || [])[1], secs = (L.find(l => /^[\d.]+s$/.test(l)) || '');
+      const markers=Array.from(r.querySelectorAll('[data-testid="row-xp"],[data-testid="row-xp-base"],[data-testid="row-success-chance"]')).filter(vis).slice(0,8).map(e=>({id:e.getAttribute('data-testid'),text:T(e)}));
+      const metrics=parseRowMetrics(T(r),L,markers);
       const a = T(act), raw = L.find(l => /^[\d,]+ raw$/.test(l));
-      out.push({ row: r, count: hasCount ? num(L[0]) : null, name, best: L.includes('Best now'), xp: xp ? num(xp) : 0, secs: secs ? parseFloat(secs) : 0,
+      out.push({ row: r, count: hasCount ? num(L[0]) : null, name, best: L.includes('Best now'), xp: metrics.xp, secs: metrics.baseSecs || 0, metrics,
         btn: act, state: /^(Start|Cook)$/.test(a) ? 'start' : /^Stop$/i.test(a) ? 'running' : /^Lv\./.test(a) ? 'locked' : 'getit',
         noInput: L.some(l => /^No /.test(l)), inputs: raw ? num(raw) : null });
     }
@@ -337,34 +351,50 @@
     if (p.expectedGems != null && result !== 'matched balance delta') diag('anomaly', 'Reward balance not confirmed: ' + p.label, record);
     st.rewardPending = null;
   }
+  // Account for wall time independently of readable balances or game activity.
+  function timeBucket(dt,previousHidden,hidden,previousOn,on) {
+    if(!Number.isFinite(dt)||dt<=0)return null;
+    if(dt>5000||previousHidden||hidden)return 'suspendedOrUnobserved';
+    if(!previousOn||!on)return 'paused';
+    return 'foreground';
+  }
+  function accountTime(t=now()) {
+    const hidden=document.visibilityState!=='visible',on=!!S.on;
+    const clock=st.sessionClock||(st.sessionClock={at:st.t0,hidden,on,totals:{foreground:0,paused:0,suspendedOrUnobserved:0}});
+    const dt=t-clock.at,k=timeBucket(dt,clock.hidden,hidden,clock.on,on);
+    if(k)clock.totals[k]+=dt;
+    clock.at=Math.max(clock.at,t);clock.hidden=hidden;clock.on=on;
+    return clock.totals;
+  }
   function sample() {
     const b = balances(), x = xpTotal(), lv = totalLvl(), a = activity(), t = now(), g = gameState();
-    if (!b) return;
-    if (!st.stats) { st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0, 0, 0]], src: b.src, lt: t, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, trainingXP: 0 }; st.breakdown = {}; return; }
+    if (!b) { st.sampleGap=true; return; }
+    if (!st.stats) { st.sampleGap=false; st.stats = { c0: b.c, g0: b.g, x0: x, lv0: lv, cIn: 0, cOut: 0, gIn: 0, gOut: 0, lc: b.c, lg: b.g, lx: x, hist: [[t, x, b.c, 0, 0, 0, 0]], src: b.src, lv: lv, lt: t, lastOn: !!S.on, cleanMs: 0, lastKey: a && a.key, lastSkillXP: g && g.xp ? {...g.xp} : null, xpBuckets: {}, trainingXP: 0 }; st.breakdown = {}; return; }
     const s = st.stats, dt = t - (s.lt || t);
     if (b.c > s.lc) s.cIn += b.c - s.lc; else if (b.c < s.lc) s.cOut += s.lc - b.c;
     if (b.g > s.lg) s.gIn += b.g - s.lg; else if (b.g < s.lg) s.gOut += s.lg - b.g;
     const dx = x != null && s.lx != null && x >= s.lx ? x - s.lx : null;
     const currentKey = a && a.key;
     const crossSkill = !!(a && a.skill !== 'COMBAT' && g && g.xp && s.lastSkillXP && Object.keys(g.xp).some(k => k !== skillKey(nice(a.skill)) && Number(g.xp[k]) > Number(s.lastSkillXP[k] || 0)));
-    const hidden = document.visibilityState !== 'visible' || !!st.visibilityGap;
+    const hidden = document.visibilityState !== 'visible' || !!st.visibilityGap || !!st.sampleGap;
+    const foreground = !hidden && dt > 0 && dt <= 5000 && !!S.on && s.lastOn;
     const pending = st.rewardPending;
-    const source = classifyXP({ delta: dx, dt, previous: s.lastKey, current: currentKey, hidden, reward: pending && pending.kind, crossSkill });
-    st.visibilityGap = false;
+    const source = classifyXP({ delta: dx, dt, previous: s.lastKey, current: currentKey, hidden: !foreground, reward: pending && pending.kind, crossSkill });
+    st.visibilityGap = false; st.sampleGap=false;
     if (dx != null) s.xpBuckets[source] = (s.xpBuckets[source] || 0) + dx;
-    if (source === 'training') s.trainingXP += dx;
+    if (source === 'training') { s.trainingXP += dx; s.cleanMs += dt; }
     if (pending) { if (source === 'unattributed' || b.src !== s.src) pending.uncertain = true; if (dx != null) pending.xp += dx; pending.gems += Math.max(0, b.g - s.lg); }
-    // Every second lands in a time bucket; only clean activity intervals are used for efficiency.
+    // Activity/mode time excludes paused or unobserved intervals. Session clock tracks all wall time.
     const key = a ? a.key : isIdle() ? (now() - (st.navAt || 0) < 5000 ? 'NAVIGATION' : 'IDLE') : 'OTHER';
-    if (dt > 0 && dt < 120000) {
+    if (foreground) {
       const e = st.act[key] || (st.act[key] = { xp: 0, coins: 0, ms: 0, cleanMs: 0 }); e.ms += dt;
       if (source === 'training') { e.cleanMs += dt; e.xp += dx; if (b.c > s.lc) e.coins += b.c - s.lc; }
       if (S.on) { const k = category(); st.breakdown[k] = (st.breakdown[k] || 0) + dt; }
       const ms = st.modeStats[S.mode] || (st.modeStats[S.mode] = { minutes: 0, xp: 0, trainingXP: 0, idleMinutes: 0 });
       ms.minutes += dt / 60000; if (source === 'training') ms.trainingXP += dx; if (x != null && s.lx != null && x > s.lx) ms.xp += x - s.lx; if (isIdle()) ms.idleMinutes += dt / 60000;
     }
-    s.lc = b.c; s.lg = b.g; s.src = b.src; s.lx = x; s.lt = t; s.lv = lv; s.lastKey = currentKey; s.lastSkillXP = g && g.xp ? {...g.xp} : null;
-    s.hist.push([t, x, b.c, s.trainingXP, s.cIn, s.cOut]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
+    s.lc = b.c; s.lg = b.g; s.src = b.src; s.lx = x; s.lt = t; s.lv = lv; s.lastKey = currentKey; s.lastOn=!!S.on; s.lastSkillXP = g && g.xp ? {...g.xp} : null;
+    s.hist.push([t, x, b.c, s.trainingXP, s.cIn, s.cOut, s.cleanMs]); while (s.hist.length && t - s.hist[0][0] > 15 * 60000) s.hist.shift();
     // per-skill XP history for level ETAs
     if (source !== 'training') st.sx = []; else if (g && g.xp) { st.sx = st.sx || []; st.sx.push([t, Object.assign({}, g.xp)]); while (st.sx.length && t - st.sx[0][0] > 10 * 60000) st.sx.shift(); }
     finishReward(t);
@@ -387,7 +417,12 @@
     const a = h[0], b = h[h.length - 1], dt = (b[0] - a[0]) / 3.6e6;
     return dt > 0.02 && Number.isFinite(a[idx]) && Number.isFinite(b[idx]) ? (b[idx] - a[idx]) / dt : null;
   }
-  function rate(key) { return historyRate(st.stats && st.stats.hist, key); }
+  function cleanTrainingRate(h) {
+    if(!h||h.length<3)return null;
+    const a=h[0],b=h[h.length-1],ms=b[6]-a[6],xp=b[3]-a[3];
+    return Number.isFinite(ms)&&ms>=60000&&Number.isFinite(xp)&&xp>=0?xp*3600000/ms:null;
+  }
+  function rate(key) { const h=st.stats&&st.stats.hist;return key==='cleanTrainingXP'?cleanTrainingRate(h):historyRate(h,key); }
   const measured = key => { const e = st.act[key]; return e && /: /.test(key) && e.cleanMs > 180000 ? { xph: e.xp / (e.cleanMs / 3.6e6), cph: e.coins / (e.cleanMs / 3.6e6) } : null; };
 
   // ---------- popups ----------
@@ -775,7 +810,7 @@
     const h = skillHeader(); if (h) { st.levels[sk] = h.lvl; noteToNext(h); }
     if (!/^(Melee|Ranged|Magic|Health|Prayer)$/.test(sk)) {
       const seenN = new Set();
-      const rows = skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs }));
+      const rows = skillRows().filter(r => !seenN.has(r.name) && seenN.add(r.name)).map(r => ({ name: r.name, xp: r.xp, secs: r.secs, metrics: r.metrics, state: r.state, best: r.best, noInput: r.noInput, count: r.count, inputs: r.inputs }));
       if (rows.length) { const missing = rows.filter(r => r.state !== 'locked' && !r.xp); if (missing.length) diag('detect-fail', 'Missing XP text: ' + sk, skillRows().filter(r => missing.some(x => x.name === r.name)).map(r => ({ name: r.name, text: T(r.row).slice(0, 220), lines: lines(r.row).slice(0, 16) }))); st.survey[sk] = { at: now(), level: st.levels[sk], rows }; st.surveyOk[sk] = now(); delete st.surveyFail[sk]; }
       else { st.surveyFail[sk] = 'page opened but no activity rows found'; detectFail(sk, 'no activity rows'); }
     } else st.surveyOk[sk] = now();
@@ -784,17 +819,17 @@
   const surveyLabel = () => { const n = Object.keys(st.levels).length; return `Surveying skills (${n ? Math.min(n, (st.surveyIdx || 0) + 1) + '/' + n : 'opening Skills'})`; };
 
   // ---------- cache (kept across reloads, 6 h) ----------
-  const CKEY = 'dsb_v4_beta_cache_414';
+  const CKEY = 'dsb_v4_beta_cache_425';
+  function cacheFresh(c,build,t){return !!c&&c.v===2&&typeof build==='string'&&!!build&&c.build===build&&Number.isFinite(c.at)&&t>=c.at&&t-c.at<=21600000;}
   function topVerified() {
     const mine = Object.entries(st.act).filter(([k, v]) => /: /.test(k) && v.xp > 0 && v.cleanMs > 60000).map(([k, v]) => ({ key: k, xph: Math.round(v.xp / (v.cleanMs / 3.6e6)) }));
     return mine.concat(st.verified || []).filter((v, i, a) => a.findIndex(x => x.key === v.key) === i).sort((a, b) => b.xph - a.xph).slice(0, 8);
   }
-  function saveCache() { try { localStorage.setItem(CKEY, JSON.stringify({ v: 1, at: now(), survey: st.survey, combat: st.combat, food: st.food, surveyOk: st.surveyOk, levels: st.levels, verified: topVerified() })); } catch (e) {} }
+  function saveCache() { try { localStorage.setItem(CKEY, JSON.stringify({ v: 2, build: gameState()?.contentVersion || null, at: now(), survey: st.survey, combat: st.combat, food: st.food, surveyOk: st.surveyOk, levels: st.levels, verified: topVerified() })); } catch (e) {} }
   function loadCache() {
     try {
-      const c = JSON.parse(localStorage.getItem(CKEY) || '{}'); if (c.v !== 1) return;
+      const c = JSON.parse(localStorage.getItem(CKEY) || '{}'); if (!cacheFresh(c,gameState()?.contentVersion,now()))return;
       st.verified = c.verified || []; Object.assign(st.levels, c.levels || {});
-      if (now() - (c.at || 0) > 6 * 3600000) return;
       st.survey = c.survey || {}; st.surveyOk = c.surveyOk || {}; if (c.combat) { st.combat = c.combat; st.food = c.food || 0; }
       if (Object.keys(st.survey).length) st.surveyResult = { at: c.at, ok: Object.keys(st.surveyOk), failed: {}, why: 'from cache' };
       diag('cache', 'loaded', { survey: Object.keys(st.survey), verified: st.verified.map(v => v.key) });
@@ -1096,10 +1131,11 @@
   // ---------- main tick ----------
   function tick() {
     try {
+      accountTime();
       if(document.getElementById('boot-screen')){st.task='Waiting for game to load';return;}
-      if(due('compatibility',15000))observeCompatibility();
+      if(due('compatibility',15000)){observeCompatibility();readSkillLevels();}
       if(!S.on){sample();return;}
-      sample(); if(st.rewardPending)return;
+      sample(); if(st.rewardPending||document.visibilityState!=='visible')return;
       const state=screenState((mainEl()||{}).innerText||'',false);
       if(state==='board-loading'){st.task='Waiting for weekly board to load';st.stuck.since=now();st.idleSince=0;return;}
       step();
@@ -1189,7 +1225,7 @@
   // ---------- wake lock ----------
   let wakeLock = null;
   async function setWake(on) { try { if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); else if (wakeLock) { await wakeLock.release(); wakeLock = null; } } catch (e) { log('Screen lock: ' + e.message); } }
-  const onVis = () => { st.visibilityGap = true; if (document.visibilityState !== 'visible') return; if (S.wake) setWake(true); st.timers.questcheck = st.timers.dailiescheck = 0; st.stuck.since = now(); };
+  const onVis = () => { accountTime(); st.visibilityGap = true; if (document.visibilityState !== 'visible') return; if (S.wake) setWake(true); st.timers.questcheck = st.timers.dailiescheck = 0; st.stuck.since = now(); };
   document.addEventListener('visibilitychange', onVis);
 
   // ---------- diagnostics export ----------
@@ -1199,17 +1235,18 @@
     return Object.fromEntries(['eventId','contributed','personalTiersClaimed','sharedTiersClaimed','sharedTiersReached'].filter(k=>typeof c[k]==='number'||typeof c[k]==='string').map(k=>[k,c[k]]));
   }
   function exportText() {
-    observeCompatibility();
+    accountTime();observeCompatibility();
     if (page() === 'dailies') readDailies();
     const s = st.stats || {};
     const rep = {
       version: VERSION, exportedAt: new Date().toISOString(), settings: S,
-      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
+      session: { minutes: +((now() - st.t0) / 60000).toFixed(1), xpPerHour: rate('totalXP'), trainingXpPerHour: rate('trainingXP'), cleanTrainingXpPerHour: rate('cleanTrainingXP'), cleanTrainingMinutes: +((s.cleanMs||0)/60000).toFixed(2), coinsPerHour: rate('netCoins'), netCoinsPerHour: rate('netCoins'), grossCoinsPerHour: rate('earnedCoins'), spentCoinsPerHour: rate('spentCoins'), coinsEarned: s.cIn, coinsSpent: s.cOut, gemsEarned: s.gIn, gemsSpent: s.gOut, levelsGained: (s.lv || 0) - (s.lv0 || 0), gameStateReadable: !!gameState() },
       activities: Object.fromEntries(Object.entries(st.act).map(([k, v]) => [k, { minutes: +(v.ms / 60000).toFixed(1), cleanMinutes: +(v.cleanMs / 60000).toFixed(1), xpPerHour: v.cleanMs ? Math.round(v.xp / (v.cleanMs / 3.6e6)) : null, coinsPerHour: v.cleanMs ? Math.round(v.coins / (v.cleanMs / 3.6e6)) : null }])),
       compatibility: st.compatibility || null, eventObservation: st.eventObservation || null, boardObservation: st.boardObservation || null,
       events: st.events, survey: Object.fromEntries(Object.entries(st.survey).map(([k, v]) => [k, v.rows])), quest: st.qinfo, dailies: st.daily && { pct: st.daily.pct, observedAt: new Date(st.daily.at).toISOString(), days: st.daily.days, board: st.daily.board, milestones: st.daily.milestones, rows: st.daily.rows.map(r => ({ text: r.text, done: r.done, need: r.need, xp: r.xp, state: r.state })) },
-      xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; unknown and reward windows are excluded from activity rates.' }, rewardAudit: st.rewardAudit || [],
+      xpAccounting: { buckets: s.xpBuckets, pending: st.rewardPending || null, note: 'Reward-window XP includes concurrent training; paused, unobserved and reward windows are excluded from clean activity rates. Total and training XP/h use elapsed wall time; cleanTrainingXpPerHour uses only attributed training time.' }, rewardAudit: st.rewardAudit || [],
       tracking: { source: s.src, start: { coins: s.c0, gems: s.g0, totalLevel: s.lv0 }, now: { coins: s.lc, gems: s.lg, totalLevel: s.lv }, coinsCheck: (s.c0 + s.cIn - s.cOut) === s.lc ? 'ok' : 'mismatch', gemsCheck: (s.g0 + s.gIn - s.gOut) === s.lg ? 'ok' : 'mismatch' },
+      sessionTimeMinutes: Object.fromEntries(Object.entries(st.sessionClock?.totals||{}).map(([k,v])=>[k,+(v/60000).toFixed(2)])),
       timeBreakdownMinutes: Object.fromEntries(Object.entries(st.breakdown || {}).map(([k, v]) => [k, +(v / 60000).toFixed(1)])),
       currentDecision: st.why, decisions: st.decisions, xpCandidates: st.cands, shopRanking: st.shopWhy, combatTargets: st.combat, food: st.food, levelEta: levelEta(), levels: st.levels,
       survey2: { result: st.surveyResult, ok: Object.keys(st.surveyOk), failed: st.surveyFail },
@@ -1247,14 +1284,14 @@
   const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
   const P = document.createElement('div'); P.id = 'dsb4'; document.body.appendChild(P);
   const switchRow = (key,label,help) => `<button class="switch" data-a="${key}" role="switch" aria-checked="false"><span>${label}<small>${help}</small></span><i aria-hidden="true"></i></button>`;
-  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.4 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
+  P.innerHTML = `<div class="hd"><div class="grip" data-drag title="Drag to move" aria-label="Drag panel to move"><svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.5"/><circle cx="9" cy="4" r="1.5"/><circle cx="3" cy="10" r="1.5"/><circle cx="9" cy="10" r="1.5"/><circle cx="3" cy="16" r="1.5"/><circle cx="9" cy="16" r="1.5"/></svg><span class="dot"></span></div><div class="brand"><strong>DS Bot</strong><span class="ver">4.2.5 beta · <span data-f="status"></span></span></div><button class="pause" data-a="pause" aria-label="Pause bot">Ⅱ</button><button data-a="min" aria-label="Collapse panel">−</button></div>
 <div class="bd">
 <div class="page" data-page="home"><div class="row"><div class="eyebrow">Overview</div><div class="muted" data-f="dur"></div></div><div class="card"><div class="eyebrow">Current activity</div><div class="heading" data-f="act"></div><div class="bar"><i data-f="actbar"></i></div><div class="muted" data-f="actsub"></div><div class="section"><div class="eyebrow">Plan</div><div data-f="task"></div></div></div>
-<div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Training XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
+<div class="metrics"><div class="metric"><span>Total XP / hr</span><b data-f="totalXP"></b></div><div class="metric"><span>Clean XP / hr</span><b data-f="cleanXP"></b></div><div class="metric"><span>Levels gained</span><b data-f="levels"></b></div><div class="metric"><span>Gems earned</span><b data-f="gems"></b></div></div>
 <div class="card" data-f="qsec"><div class="eyebrow" data-f="qtitle"></div><div data-f="qobj"></div><div class="bar"><i data-f="qbar"></i></div></div><div class="row"><div><div class="eyebrow">Active mode</div><div class="heading" data-f="modeName"></div><div class="muted" data-f="focusSummary"></div></div><button data-tab="modes">Change</button></div></div>
 <div class="page hide" data-page="modes"><div class="heading">Play mode</div><div class="choices"><button data-mode="hybrid">Hybrid<small>Personal priorities</small></button><button data-mode="maxxp">Max XP<small>Training only</small></button><button data-mode="dailies">Dailies<small>Weekly board</small></button><button data-mode="quest">Story<small>Quest chains</small></button><button data-mode="grind">Manual grind<small>One skill</small></button></div><div data-f="hybridSettings"><div class="section"><div class="eyebrow">Primary focus</div><div class="priority"><button data-focus="daily">Dailies first<small>XP and gems, then story</small></button><button data-focus="story">Story first<small>Unlocks before dailies</small></button><button data-focus="xp">XP first<small>Quests only if training cannot start</small></button></div></div><div class="section">${switchRow('hybridDaily','Daily quests','Work through the weekly board')}${switchRow('hybridStory','Story quests','Progress the main chains')}</div></div><div class="card" data-f="grindSettings"><div class="eyebrow">Selected skill</div><div data-f="grindName"></div><button data-a="skill">Use open skill</button></div><div class="muted">Seasonal events will be added after their controls are verified.</div></div>
 <div class="page hide" data-page="events"><div class="row"><div class="heading">Events</div><button data-a="observe">Refresh</button></div><div class="muted">Read-only preview · visit the game's event page to discover more.</div><div class="card"><div class="eyebrow">Community event</div><div data-f="carnivalName"></div><div class="muted" data-f="carnivalProgress"></div></div><div class="card"><div class="eyebrow">Observed event tabs</div><div class="log" data-f="eventTabs"></div><div class="muted" data-f="eventAge"></div><div class="log" data-f="eventText"></div></div><div class="card"><div class="eyebrow">Last observed bonuses</div><div class="log" data-f="eventBonuses"></div></div><div class="card"><div class="eyebrow">Weekly board</div><div data-f="carryover"></div><div class="muted">Carryover rewards are informational in this build.</div></div></div><div class="page hide" data-page="settings"><div class="heading">Settings</div><div class="card"><div class="eyebrow">Rewards & spending</div>${switchRow('earnGems','Free gem rewards','News and shop rewards')}${switchRow('spendCoins','Spend coins','Tools and upgrades')}${switchRow('spendGems','Spend gems','Allow premium currency purchases')}<label class="row">Keep coins<input data-i="coinReserve" inputmode="numeric" aria-label="Coin reserve"></label><label class="row">Keep gems<input data-i="gemReserve" inputmode="numeric" aria-label="Gem reserve"></label></div><div class="card"><div class="eyebrow">Appearance</div><div class="muted">Drag the dotted handle to move the panel.</div><button data-a="resetPosition">Reset panel position</button></div><div class="card"><div class="eyebrow">Behavior</div>${switchRow('respectAuto','Respect game automation','Do not interrupt the built-in queue')}${switchRow('wake','Keep screen awake','When supported by Safari')}<div class="row"><button data-a="g-">−</button><span data-f="gs"></span><button data-a="g+">+</button></div></div></div>
-<div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
+<div class="page hide" data-page="logs"><div class="row"><div class="heading">Diagnostics</div><button class="primary" data-a="export">Export</button></div><div class="card"><div class="eyebrow">Session</div><div class="row"><span>Gold earned</span><b data-f="goldIn"></b></div><div class="row"><span>Gold spent</span><b data-f="goldOut"></b></div><div class="row"><span>Net gold / hr</span><b data-f="net"></b></div><div class="row"><span>Failures / anomalies</span><b data-f="errors"></b></div><div class="muted" data-f="tracking"></div><div class="section"><div class="eyebrow">Session time</div><div class="row"><span>Foreground</span><b data-f="foregroundTime"></b></div><div class="row"><span>Paused</span><b data-f="pausedTime"></b></div><div class="row"><span>Unobserved / suspended</span><b data-f="gapTime"></b></div></div></div><div class="card"><div class="eyebrow">Decision</div><div data-f="why"></div></div><div class="card"><div class="eyebrow">Recent activity</div><div class="log" data-f="log"></div></div><div class="card hide" data-f="gsec"><div class="eyebrow">Saving for</div><div data-f="goal"></div><div class="bar"><i data-f="gbar"></i></div></div></div>
 </div><nav class="tabs" aria-label="Bot panels"><button data-tab="home">Home</button><button data-tab="modes">Modes</button><button data-tab="events">Events</button><button data-tab="settings">Settings</button><button data-tab="logs">Logs</button></nav>`;
   const F = n => P.querySelector(`[data-f="${n}"]`), A = n => P.querySelector(`[data-a="${n}"]`);
   const set = (n,v) => { const e = F(n); v=String(v == null ? '' : v).replace(/\bNaN\b|\bundefined\b|\bnull\b/g,'—'); if(e && e.textContent !== v) e.textContent=v; };
@@ -1315,7 +1352,8 @@
     const a=activity(),p=(topText().match(/(\d+)%/)||[,0])[1],m=a&&measured(a.key),eta=levelEta(),left=lines(topBar()).find(l=>/ left$/.test(l));
     set('act',isIdle()?'Idle':a?nice(a.skill)+' · '+nice(a.item):'Working');F('actbar').style.width=isIdle()?'0%':p+'%';set('actsub',[left,m?short(m.xph)+' XP/h':'',eta?eta.sk+' '+eta.lvl+' in '+eta.mins+'m':''].filter(Boolean).join(' · '));
     set('task',!S.on?'Paused':st.task||'Getting ready');set('why',st.why?st.why.text:'No decision recorded');
-    const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('trainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
+    const stat=st.stats||{},mins=Math.round((now()-st.t0)/60000);set('dur',mins+' min');set('totalXP',short(rate('totalXP')));set('cleanXP',short(rate('cleanTrainingXP')));set('levels','+'+((stat.lv||0)-(stat.lv0||0)));set('gems','+'+short(stat.gIn||0));set('goldIn',short(stat.cIn||0));set('goldOut',short(stat.cOut||0));set('net',short(rate('netCoins')));set('errors',st.diag.filter(d=>/fail|watchdog|stuck|timeout|abort|error|anomaly/.test(d.type)).length);set('tracking',stat.src==='game'?'Read-only game statistics':'Screen-based statistics');set('log',st.logs.join('\n')||'No recent entries');
+    const tm=st.sessionClock?.totals||{},fmtTime=v=>((v||0)/60000).toFixed(1)+' min';set('foregroundTime',fmtTime(tm.foreground));set('pausedTime',fmtTime(tm.paused));set('gapTime',fmtTime(tm.suspendedOrUnobserved));
     const o=st.objective,q=st.qinfo,showO=o&&o.text&&o.src!=='xp',showQ=q&&q.obj&&allowsStory(S);F('qsec').classList.toggle('hide',!(showO||showQ));if(showO||showQ){const v=showO?o:{text:q.obj,done:q.done,need:q.need,src:'quest'};set('qtitle',v.src==='daily'?'Daily quest':(q&&q.title)||'Story quest');set('qobj',v.text+' · '+(v.done||0)+' / '+(v.need||'?'));F('qbar').style.width=pct(v.done,v.need);}
     const g=st.goal,have=g?(g.cur==='gems'?gems():coins()):0;F('gsec').classList.toggle('hide',!g);if(g){set('goal',g.name+' · '+short(have)+' / '+short(g.price)+' '+g.cur);F('gbar').style.width=pct(have,g.price);}
     if(panelTab==='events'){
@@ -1334,7 +1372,7 @@
   }
   P.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!P.contains(b))return;const a=b.dataset.a;
     if(b.dataset.tab){setTab(b.dataset.tab);if(b.dataset.tab==='events'){observeCompatibility();update();}return;}if(b.dataset.mode){S.mode=b.dataset.mode;resetMode();diag('mode',S.mode);log('Mode: '+modeNames[S.mode]);}if(b.dataset.focus){S.hybridFocus=b.dataset.focus;resetMode();diag('focus',S.hybridFocus);}
-    if(a==='pause'){S.on=!S.on;clearWork();st.idleSince=0;st.stuck.since=now();st.stuck.tries=0;diag('toggle',S.on?'started':'paused');}
+    if(a==='pause'){accountTime();sample();S.on=!S.on;accountTime();clearWork();st.idleSince=0;st.stuck.since=now();st.stuck.tries=0;diag('toggle',S.on?'started':'paused');}
     if(a==='skill'){const sk=openSkill();if(sk){S.grindSkill=sk;S.mode='grind';resetMode();log('Grinding '+sk);}else log('Open a skill page first');}
     if(a==='wake'){S.wake=!S.wake;setWake(S.wake);}if(['hybridDaily','hybridStory','spendCoins','spendGems','earnGems','respectAuto'].includes(a)){S[a]=!S[a];if(a==='hybridDaily'||a==='hybridStory')resetMode();if(['spendCoins','spendGems','earnGems'].includes(a))st.hkDone.shop=0;}
     if(a==='observe')observeCompatibility();if(a==='g-')S.gatherSecs=Math.max(30,S.gatherSecs-30);if(a==='g+')S.gatherSecs=Math.min(600,S.gatherSecs+30);if(a==='export')showExport();if(a==='min')minimized=!minimized;if(a==='resetPosition'){S.panelPosition=null;}save();update();queuePosition();

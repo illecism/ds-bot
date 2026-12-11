@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.2.5-beta (2026-12-11)
+- Separate clean training rates from wall-time rates; account for paused and suspended time.
+- Accept compact XP labels and export row marker evidence.
+- Build-scoped survey cache; retain prior release for rollback.
+
 ## 4.2.4-beta (2026-12-11)
 - Add read-only Events dashboard and bounded compatibility observations.
 - Wait for boot and board loading; do not interpret absent day tabs as a finished board.
