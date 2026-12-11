@@ -1,5 +1,10 @@
 # DS Bot changelog
 
+## 4.5.0-beta (2026-12-11)
+- Add customizable advisory priorities for events, unlocks, rewards and training.
+- Rank only recent observations; export recommendations and validated board summary.
+- Existing gameplay priorities unchanged; suggestions are manual.
+
 ## 4.4.0-beta (2026-12-11)
 - Add versioned partial knowledge dataset and read-only progression reference in Modes.
 - No new automated actions.

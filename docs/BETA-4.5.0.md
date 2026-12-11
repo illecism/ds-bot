@@ -1,0 +1,3 @@
+# 4.5.0 beta — configurable Hybrid advisor
+
+Adds a manual recommendation panel in Hybrid, separate from the existing execution mode. Five advisory focus presets and four category toggles persist in existing beta settings. Uses recent observed event objectives/deadlines, validated board summary, version-gated unlock paths and current displayed training rate. Observations older than two minutes are excluded. Recommendations never dispatch gameplay actions or alter existing Hybrid priorities. No new event actions, purchases, state writes or automation expansion. 22 new pure checks and all prior suites passed; syntax and encoding verified. No actual browser/device test. Third-party automation permission remains unconfirmed.
