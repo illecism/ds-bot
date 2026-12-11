@@ -26,3 +26,5 @@ Loaders are pinned to the exact commit of each release, so a bookmark always loa
 To pin a new release: commit and push its build, then point its loader at that commit with
 `node tools/build.js src/dsbot-v4.js <version> <commit>`.
 Tags are optional; you can add them on GitHub (Releases → Draft a new release → pick the commit).
+
+- 4.5.1 beta: mobile stabilization, device QA pending. `20de93f70dc57a818ce0b02e26d37d99351369a3` — `dist/v4.5.1/dsbot.min.js`.
